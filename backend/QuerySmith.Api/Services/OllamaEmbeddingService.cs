@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
@@ -38,6 +39,11 @@ public sealed class OllamaEmbeddingService
             return await EmbedWithGeminiAsync(inputs, cancellationToken);
         }
 
+        if (_embeddingsOptions.Provider.Equals("HuggingFace", StringComparison.OrdinalIgnoreCase))
+        {
+            return await EmbedWithHuggingFaceAsync(inputs, cancellationToken);
+        }
+
         return await EmbedWithOllamaAsync(inputs, cancellationToken);
     }
 
@@ -73,7 +79,6 @@ public sealed class OllamaEmbeddingService
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents?key={_llmOptions.GeminiApiKey}";
 
         var results = new List<float[]>(inputs.Count);
-        // Gemini batchEmbedContents supports up to 100 requests per call
         foreach (var chunk in inputs.Chunk(100))
         {
             var body = new
@@ -96,6 +101,38 @@ public sealed class OllamaEmbeddingService
                 ?? throw new InvalidOperationException("Empty response from Gemini batchEmbedContents.");
 
             results.AddRange(payload.Embeddings.Select(e => e.Values));
+        }
+
+        return results;
+    }
+
+    private async Task<IReadOnlyList<float[]>> EmbedWithHuggingFaceAsync(
+        IReadOnlyList<string> inputs,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(_embeddingsOptions.HuggingFaceApiKey))
+            throw new InvalidOperationException("QuerySmith:Embeddings:HuggingFaceApiKey is required when Embeddings:Provider is HuggingFace.");
+
+        var url = $"https://router.huggingface.co/hf-inference/models/{_embeddingsOptions.HuggingFaceModel}/pipeline/feature-extraction";
+        var results = new List<float[]>(inputs.Count);
+
+        foreach (var chunk in inputs.Chunk(32))
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _embeddingsOptions.HuggingFaceApiKey);
+            request.Content = JsonContent.Create(new { inputs = chunk });
+
+            using var response = await _http.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                var err = await response.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException($"HuggingFace embedding request failed ({(int)response.StatusCode}): {err}");
+            }
+
+            var vectors = await response.Content.ReadFromJsonAsync<List<float[]>>(cancellationToken: cancellationToken)
+                ?? throw new InvalidOperationException("Empty response from HuggingFace Inference API.");
+
+            results.AddRange(vectors);
         }
 
         return results;

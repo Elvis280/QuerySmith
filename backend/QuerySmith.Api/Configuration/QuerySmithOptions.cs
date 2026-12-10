@@ -24,10 +24,12 @@ public sealed class QdrantOptions
 public sealed class EmbeddingsOptions
 {
     /// <summary>
-    /// Supported values: "Ollama" or "Gemini"
+    /// Supported values: "Ollama", "Gemini", or "HuggingFace"
     /// </summary>
     public string Provider { get; set; } = "Ollama";
-    public string GeminiModel { get; set; } = "text-embedding-004";
+    public string GeminiModel { get; set; } = "gemini-embedding-001";
+    public string HuggingFaceApiKey { get; set; } = string.Empty;
+    public string HuggingFaceModel { get; set; } = "nomic-ai/nomic-embed-text-v1.5";
 }
 
 public sealed class OllamaOptions
