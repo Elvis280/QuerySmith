@@ -13,6 +13,7 @@ public sealed class QuerySmithOptions
 
 public sealed class QdrantOptions
 {
+    public bool UseInMemory { get; set; } = false;
     public string Host { get; set; } = "localhost";
     public int GrpcPort { get; set; } = 6334;
     public bool Https { get; set; } = false;
