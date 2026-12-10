@@ -1,0 +1,6 @@
+@QuerySmith.Api_HostAddress = http://localhost:5195
+
+GET {{QuerySmith.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

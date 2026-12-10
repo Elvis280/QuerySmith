@@ -1,0 +1,28 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: querysmith-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
+  postgres-sample:
+    image: postgres:16-alpine
+    container_name: querysmith-sample-db
+    environment:
+      POSTGRES_USER: querysmith
+      POSTGRES_PASSWORD: querysmith_dev_password
+      POSTGRES_DB: ecommerce_sample
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_sample_data:/var/lib/postgresql/data
+      - ./docker/init-sample-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    restart: unless-stopped
+
+volumes:
+  qdrant_data:
+  postgres_sample_data:
