@@ -1,4 +1,7 @@
 {
+  "framework": "angular",
+  "buildCommand": "npm run build -- --configuration production",
+  "outputDirectory": "dist/frontend/browser",
   "rewrites": [
     {
       "source": "/api/(.*)",
