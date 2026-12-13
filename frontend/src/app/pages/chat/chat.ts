@@ -27,7 +27,7 @@ import { MarkdownPipe } from '../../core/pipes/markdown.pipe';
           </div>
 
           <div class="db-card" title="Connected Database">
-            <img src="/pg.png" alt="PostgreSQL" class="db-logo" />
+            <img src="/pg.webp" alt="PostgreSQL" class="db-logo" />
             <div class="db-meta">
               <span class="db-name">{{ session.databaseName() }}</span>
               <span class="db-status"><i class="status-dot"></i> Connected · Read-only</span>
@@ -151,7 +151,7 @@ import { MarkdownPipe } from '../../core/pipes/markdown.pipe';
                 <div class="welcome-box" [class.leaving]="welcomeLeaving()">
                   <div class="welcome-head">
                     <div class="welcome-badge" aria-hidden="true">
-                      <img src="/pg.png" alt="" />
+                      <img src="/pg.webp" alt="" />
                     </div>
                     <div>
                       <h2>Ask anything about <span>{{ session.databaseName() }}</span></h2>

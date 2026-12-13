@@ -84,7 +84,7 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
 
           <div class="product-visual">
             <app-tilted-card
-              imageSrc="/image.png?v=2"
+              imageSrc="/image.webp?v=2"
               altText="QuerySmith chat interface showing natural-language SQL generation, table results, and visualizations"
               captionText="QuerySmith Workspace"
               containerWidth="100%"
@@ -195,7 +195,7 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
 
             <div class="modal-header">
               <div class="modal-icon" aria-hidden="true">
-                <img src="/pg.png" alt="PostgreSQL" class="pg-logo" />
+                <img src="/pg.webp" alt="PostgreSQL" class="pg-logo" />
               </div>
               <div>
                 <h2>{{ step() === 'uri' ? 'Connect PostgreSQL Database' : 'Select Schemas to Index' }}</h2>
@@ -757,11 +757,11 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
     }
 
     /* Expanding Reveal Animations */
-    .hero-reveal { animation: heroExpandReveal 0.8s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .hero-reveal { animation: heroFadeIn 0.8s ease-out 2s both; }
 
-    @keyframes heroExpandReveal {
-      0% { opacity: 0; transform: scale(0.94) translateY(18px); clip-path: inset(12% 8% 12% 8% round 32px); }
-      100% { opacity: 1; transform: scale(1) translateY(0); clip-path: inset(0% 0% 0% 0% round 0px); }
+    @keyframes heroFadeIn {
+      0% { opacity: 0; }
+      100% { opacity: 1; }
     }
     @keyframes modalExpandIn {
       0% { opacity: 0; transform: scale(0.84); clip-path: inset(18% 12% 18% 12% round 28px); }
