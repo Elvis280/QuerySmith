@@ -8,21 +8,38 @@ LoadDotEnv();
 var builder = WebApplication.CreateBuilder(args);
 
 var logsDir = Path.Combine(builder.Environment.ContentRootPath, "logs");
-Directory.CreateDirectory(logsDir);
+var canWriteLogs = false;
+try
+{
+    Directory.CreateDirectory(logsDir);
+    canWriteLogs = true;
+}
+catch
+{
+    // Shared IIS hosts may restrict write access outside App_Data; fall back to console logging.
+}
+
 var logPath = Path.Combine(logsDir, "querysmith-.log");
-builder.Host.UseSerilog((context, services, configuration) => configuration
-    .ReadFrom.Configuration(context.Configuration)
-    .MinimumLevel.Information()
-    .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
-    .MinimumLevel.Override("Microsoft.Hosting.Lifetime", Serilog.Events.LogEventLevel.Information)
-    .MinimumLevel.Override("System.Net.Http.HttpClient", Serilog.Events.LogEventLevel.Warning)
-    .Enrich.FromLogContext()
-    .WriteTo.Console()
-    .WriteTo.File(
-        logPath,
-        rollingInterval: RollingInterval.Day,
-        retainedFileCountLimit: 14,
-        shared: true));
+builder.Host.UseSerilog((context, services, configuration) =>
+{
+    configuration
+        .ReadFrom.Configuration(context.Configuration)
+        .MinimumLevel.Information()
+        .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
+        .MinimumLevel.Override("Microsoft.Hosting.Lifetime", Serilog.Events.LogEventLevel.Information)
+        .MinimumLevel.Override("System.Net.Http.HttpClient", Serilog.Events.LogEventLevel.Warning)
+        .Enrich.FromLogContext()
+        .WriteTo.Console();
+
+    if (canWriteLogs)
+    {
+        configuration.WriteTo.File(
+            logPath,
+            rollingInterval: RollingInterval.Day,
+            retainedFileCountLimit: 14,
+            shared: true);
+    }
+});
 
 builder.Services.Configure<QuerySmithOptions>(
     builder.Configuration.GetSection(QuerySmithOptions.SectionName));
@@ -79,13 +96,20 @@ static void LoadDotEnv()
         var dir = new DirectoryInfo(startDir);
         while (dir is not null)
         {
-            var candidate = Path.Combine(dir.FullName, ".env");
-            if (File.Exists(candidate))
+            try
             {
-                envFile = candidate;
+                var candidate = Path.Combine(dir.FullName, ".env");
+                if (File.Exists(candidate))
+                {
+                    envFile = candidate;
+                    break;
+                }
+                dir = dir.Parent;
+            }
+            catch
+            {
                 break;
             }
-            dir = dir.Parent;
         }
         if (envFile is not null) break;
     }

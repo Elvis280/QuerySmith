@@ -759,7 +759,7 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
     }
 
     /* Expanding Reveal Animations */
-    .hero-reveal { animation: heroFadeIn 0.8s ease-out 2s both; }
+    .hero-reveal { animation: heroFadeIn 0.8s ease-out 1.5s both; }
 
     @keyframes heroFadeIn {
       0% { opacity: 0; }
