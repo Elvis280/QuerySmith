@@ -66,6 +66,12 @@ public sealed partial class SqlExecutionService
         }
 
         var (columns, rows, truncated) = await ExecuteReadOnlyAsync(connectionString, sql, cancellationToken);
+        var chart = llmResult.Chart;
+        if (chart is not null && chart.Recommended && (truncated || rows.Count > 50 || (chart.Type == "pie" && rows.Count > 10)))
+        {
+            chart = chart with { Recommended = false, Type = "none" };
+        }
+
         return new ChatQueryResponse(
             IsWrite: false,
             Sql: sql,
@@ -73,7 +79,7 @@ public sealed partial class SqlExecutionService
             Columns: columns,
             Rows: rows,
             Truncated: truncated,
-            Chart: llmResult.Chart,
+            Chart: chart,
             EstimatedRowsAffected: null,
             Warning: null
         );
@@ -206,9 +212,6 @@ public sealed partial class SqlExecutionService
         var stripped = LeadingCommentsRegex().Replace(sql, string.Empty).TrimStart();
         var firstWordMatch = FirstWordRegex().Match(stripped);
         var firstWord = firstWordMatch.Success ? firstWordMatch.Value.ToUpperInvariant() : string.Empty;
-
-        if (WriteKeywords.Contains(firstWord))
-            return true;
 
         if (!ReadPrefixes.Contains(firstWord))
             return true;

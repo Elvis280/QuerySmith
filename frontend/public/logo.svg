@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" fill="none">
+  <defs>
+    <linearGradient id="qsLogoGrad" x1="25%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#4c2f85" />
+      <stop offset="50%" stop-color="#296aa2" />
+      <stop offset="100%" stop-color="#0bc4da" />
+    </linearGradient>
+    <mask id="qsLogoMask">
+      <rect width="180" height="180" fill="black" />
+      <!-- Outer circle -->
+      <circle cx="90" cy="90" r="85" fill="white" />
+      <!-- Gap between outer and inner ring -->
+      <circle cx="90" cy="90" r="62" fill="black" />
+      <!-- Inner ring -->
+      <circle cx="90" cy="90" r="50" fill="white" />
+      <!-- Center hole -->
+      <circle cx="90" cy="90" r="25" fill="black" />
+      <!-- Left horizontal bridge -->
+      <rect x="8" y="78" width="56" height="22" fill="white" />
+      <!-- Left horizontal cutout slot below bridge -->
+      <rect x="0" y="100" width="66" height="13" fill="black" />
+      <!-- Cutout gap to the left of the diagonal Q-tail -->
+      <polygon points="122,138 148,164 134,178 108,152" fill="black" />
+      <!-- Diagonal Q-tail (45 deg) -->
+      <polygon points="123,107 178,162 162,178 107,123" fill="white" />
+    </mask>
+  </defs>
+  <rect width="180" height="180" fill="url(#qsLogoGrad)" mask="url(#qsLogoMask)" />
+</svg>

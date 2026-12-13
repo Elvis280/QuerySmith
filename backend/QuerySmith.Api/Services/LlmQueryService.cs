@@ -4,10 +4,11 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using QuerySmith.Api.Configuration;
 using QuerySmith.Api.Models;
+using QuerySmith.Api.Services.Interfaces;
 
 namespace QuerySmith.Api.Services;
 
-public sealed class LlmQueryService
+public sealed class LlmQueryService : ILlmQueryService
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -16,18 +17,11 @@ public sealed class LlmQueryService
 
     private readonly HttpClient _http;
     private readonly LlmOptions _options;
-    private readonly OllamaOptions _ollamaOptions;
-    private readonly ILogger<LlmQueryService> _logger;
 
-    public LlmQueryService(
-        HttpClient http,
-        IOptions<QuerySmithOptions> options,
-        ILogger<LlmQueryService> logger)
+    public LlmQueryService(HttpClient http, IOptions<QuerySmithOptions> options)
     {
         _http = http;
         _options = options.Value.Llm;
-        _ollamaOptions = options.Value.Ollama;
-        _logger = logger;
     }
 
     public async Task<LlmSqlResult> GenerateSqlAsync(
@@ -61,9 +55,10 @@ public sealed class LlmQueryService
             }
 
             How to handle each capability:
-            1. Database exploration & Data analysis ("What does this database represent?", "What information can I get?", "Describe the database"):
+            1. Database exploration & Data analysis ("What does this database represent?", "What is the data for?", "What is this database about?", "What information can I get?", "Describe the database"):
+               - NEVER say "you listed the tables" — the schemas are provided to you as system context, not typed by the user.
                - Set "operation": "CHAT" and "sql": "".
-               - Format "explanation" with clean Markdown: a short friendly intro, `###` section headings, bullet points (`- **table_name**: ...`), backticks for column names, and 2-3 actionable insights/questions they can ask next.
+               - Directly explain the database's domain, purpose, and key entities based on the provided schemas, formatted with clean Markdown: a short friendly intro, `###` section headings, bullet points (`- **table_name**: ...`), backticks for column names, and 2-3 actionable insights/questions they can ask next.
             2. Typo or unknown table clarification:
                - If [Table Match Note] indicates the user typed an unknown or misspelled table name (e.g. `macen.blog` instead of `rnacen.blog`), DO NOT silently guess and execute a query.
                - Set "operation": "CHAT", "sql": "", and politely ask the user to confirm whether they meant the closest matching table(s).
@@ -76,8 +71,15 @@ public sealed class LlmQueryService
             5. Relationship discovery & JOINs:
                - NEVER ask the user for a foreign-key or join column name. Inspect the provided table schemas—both explicit `REFERENCES` constraints and matching column names (e.g. `database_id`, `reference_id`, `id`, `upi`)—to infer JOINs yourself.
             6. Data retrieval ("Show top 10 rows", aggregations, charts):
-               - Set "operation": "READ", provide a single valid PostgreSQL SELECT / WITH ... SELECT query in "sql", and write a friendly 1-2 sentence Markdown "explanation".
-               - Recommend a chart only for aggregated/time-series/categorical READ queries where xKey and yKey match the output column aliases.
+               - Set "operation": "READ", provide a single valid, cleanly formatted multi-line PostgreSQL SELECT / WITH ... SELECT query in "sql" (use newlines and indentation for SELECT, FROM, JOIN, WHERE, GROUP BY, ORDER BY, LIMIT), and write a friendly 1-2 sentence Markdown "explanation".
+               - Do NOT include a ```sql code block inside "explanation" for READ or WRITE operations (the UI already displays the SQL in a dedicated SQL tab/card).
+               - Chart selection rules ("chart"):
+                 * Recommend a chart ("recommended": true) ONLY for compact aggregated, categorical, or time-series READ queries where "xKey" and "yKey" match the SQL output column aliases.
+                 * Choose "type" based on the data shape and quantity:
+                   - "pie": small categorical breakdowns of 2 to 7 slices representing parts of a whole.
+                   - "bar": categorical comparisons or ranked totals of roughly 2 to 20 items.
+                   - "line": time-series or ordered sequential trends (dates, months, years, timestamps) up to ~40 points.
+                 * If the result is a raw row listing (e.g., `SELECT *`, `TOP N` detail rows) or the table/result is large (more than ~25-30 categories/rows), set "recommended": false and "type": "none" — do NOT make a chart for large datasets.
             7. Write-operation handling ("Update release 22 to hello", DELETE/INSERT/ALTER/DROP):
                - Set "operation": "WRITE", provide the single PostgreSQL statement in "sql", and explain what it will change in "explanation" (it will be previewed with row-impact estimation, never auto-executed).
             8. Always use schema-qualified table names if provided (e.g. public.orders). Never output multiple statements separated by semicolons.
@@ -87,47 +89,30 @@ public sealed class LlmQueryService
             ? string.Empty
             : $"\n[Table Match Note]\n{tableMatchNote}\n";
 
-        var userPrompt = $"""
+        var schemaSystemContext = $"""
+            [Database Context — provided by QuerySmith, not typed by the user]
             All Available Tables ({allTableNames.Count} total):
             {tableDirectory}
 
             Detailed Relevant Table Schemas:
             {schemaContext}
             {noteSection}
-            User Request:
-            {userQuestion}
             """;
 
         var messages = new List<(string Role, string Content)>
         {
-            ("system", systemPrompt)
+            ("system", systemPrompt),
+            ("system", schemaSystemContext)
         };
         foreach (var turn in history)
         {
             messages.Add((turn.Role, turn.Content));
         }
-        messages.Add(("user", userPrompt));
+        messages.Add(("user", userQuestion));
 
-        string rawJson;
-        if (_options.Provider.Equals("Ollama", StringComparison.OrdinalIgnoreCase))
-        {
-            rawJson = await CallOllamaAsync(messages, cancellationToken);
-        }
-        else
-        {
-            try
-            {
-                rawJson = _options.Provider.Equals("Gemini", StringComparison.OrdinalIgnoreCase)
-                    ? await CallGeminiAsync(systemPrompt, history, userPrompt, cancellationToken)
-                    : await CallGroqAsync(messages, cancellationToken);
-            }
-            catch (Exception ex) when (_options.FallbackToLocalOllama)
-            {
-                _logger.LogWarning(ex, "Primary LLM provider '{Provider}' failed; falling back to local Ollama model '{Model}'",
-                    _options.Provider, _ollamaOptions.ChatModel);
-                rawJson = await CallOllamaAsync(messages, cancellationToken);
-            }
-        }
+        var rawJson = _options.Provider.Equals("Gemini", StringComparison.OrdinalIgnoreCase)
+            ? await CallGeminiAsync(systemPrompt + "\n\n" + schemaSystemContext, history, userQuestion, cancellationToken)
+            : await CallGroqAsync(messages, cancellationToken);
 
         var parsed = JsonSerializer.Deserialize<LlmSqlResult>(rawJson, JsonOpts)
             ?? throw new InvalidOperationException("Failed to parse LLM JSON response.");
@@ -187,8 +172,10 @@ public sealed class LlmQueryService
         }
         contents.Add(new { role = "user", parts = new[] { new { text = userPrompt } } });
 
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{_options.GeminiModel}:generateContent?key={_options.GeminiApiKey}";
-        var payload = new
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{_options.GeminiModel}:generateContent";
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Headers.Add("x-goog-api-key", _options.GeminiApiKey);
+        request.Content = JsonContent.Create(new
         {
             systemInstruction = new { parts = new[] { new { text = systemPrompt } } },
             contents,
@@ -197,9 +184,9 @@ public sealed class LlmQueryService
                 temperature = 0.1,
                 responseMimeType = "application/json"
             }
-        };
+        });
 
-        using var response = await _http.PostAsJsonAsync(url, payload, cancellationToken);
+        using var response = await _http.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException($"Gemini API error ({(int)response.StatusCode}): {body}");
@@ -211,31 +198,5 @@ public sealed class LlmQueryService
             .GetProperty("parts")[0]
             .GetProperty("text")
             .GetString() ?? throw new InvalidOperationException("Empty content from Gemini.");
-    }
-
-    private async Task<string> CallOllamaAsync(
-        IReadOnlyList<(string Role, string Content)> messages,
-        CancellationToken cancellationToken)
-    {
-        var url = $"{_ollamaOptions.BaseUrl.TrimEnd('/')}/api/chat";
-        var payload = new
-        {
-            model = _ollamaOptions.ChatModel,
-            stream = false,
-            format = "json",
-            options = new { temperature = 0.1 },
-            messages = messages.Select(m => new { role = m.Role, content = m.Content }).ToArray()
-        };
-
-        using var response = await _http.PostAsJsonAsync(url, payload, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Ollama chat API error ({(int)response.StatusCode}): {body}");
-
-        using var doc = JsonDocument.Parse(body);
-        return doc.RootElement
-            .GetProperty("message")
-            .GetProperty("content")
-            .GetString() ?? throw new InvalidOperationException("Empty content from Ollama.");
     }
 }

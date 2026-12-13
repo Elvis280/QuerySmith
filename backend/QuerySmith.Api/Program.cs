@@ -1,15 +1,22 @@
 using QuerySmith.Api.Configuration;
 using QuerySmith.Api.Services;
+using QuerySmith.Api.Services.Interfaces;
 using Serilog;
 
 LoadDotEnv();
 
 var builder = WebApplication.CreateBuilder(args);
 
-var logPath = Path.Combine(builder.Environment.ContentRootPath, "logs", "querysmith-.log");
+var logsDir = Path.Combine(builder.Environment.ContentRootPath, "logs");
+Directory.CreateDirectory(logsDir);
+var logPath = Path.Combine(logsDir, "querysmith-.log");
 builder.Host.UseSerilog((context, services, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
     .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.Hosting.Lifetime", Serilog.Events.LogEventLevel.Information)
+    .MinimumLevel.Override("System.Net.Http.HttpClient", Serilog.Events.LogEventLevel.Warning)
+    .Enrich.FromLogContext()
     .WriteTo.Console()
     .WriteTo.File(
         logPath,
@@ -40,11 +47,12 @@ builder.Services.AddCors(options =>
     });
 });
 
-builder.Services.AddHttpClient<OllamaEmbeddingService>();
-builder.Services.AddHttpClient<LlmQueryService>();
+builder.Services.AddHttpClient<IEmbeddingService, GeminiEmbeddingService>();
+builder.Services.AddHttpClient<ILlmQueryService, LlmQueryService>();
 
 builder.Services.AddSingleton<SessionStoreService>();
-builder.Services.AddSingleton<QdrantSchemaService>();
+builder.Services.AddSingleton<IVectorSchemaService, PgVectorSchemaService>();
+builder.Services.AddHostedService<PgVectorCleanupHostedService>();
 builder.Services.AddScoped<PostgresSchemaService>();
 builder.Services.AddScoped<SqlExecutionService>();
 
@@ -65,13 +73,23 @@ app.Run();
 
 static void LoadDotEnv()
 {
-    var candidates = new[]
+    string? envFile = null;
+    foreach (var startDir in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
     {
-        Path.Combine(Directory.GetCurrentDirectory(), ".env"),
-        Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "..", ".env"))
-    };
+        var dir = new DirectoryInfo(startDir);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, ".env");
+            if (File.Exists(candidate))
+            {
+                envFile = candidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+        if (envFile is not null) break;
+    }
 
-    var envFile = candidates.FirstOrDefault(File.Exists);
     if (envFile is null) return;
 
     foreach (var rawLine in File.ReadAllLines(envFile))

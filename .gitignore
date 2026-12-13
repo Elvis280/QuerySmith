@@ -13,13 +13,20 @@ publish/
 *.user
 *.suo
 *.cache
-backend/QuerySmith.Api/logs/
+**/logs/
+*.log
 
 # Angular / Node
 frontend/node_modules/
 frontend/dist/
 frontend/.angular/
+frontend/coverage/
+frontend/out-tsc/
+*.tsbuildinfo
+.npm/
 npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
 
 # IDE / OS
 .vs/
@@ -27,3 +34,4 @@ npm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+Desktop.ini

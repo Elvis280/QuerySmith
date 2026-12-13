@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { ChatQueryResponse, ConnectResponse, TableSummary } from '../models/api.models';
+import { ChatQueryResponse, ConnectResponse, DiscoverSchemasResponse } from '../models/api.models';
 import { environment } from '../../../environments/environment';
 
 @Injectable({ providedIn: 'root' })
@@ -9,12 +9,21 @@ export class ApiService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = environment.apiUrl;
 
-  connectDatabase(databaseUri: string): Observable<ConnectResponse> {
-    return this.http.post<ConnectResponse>(`${this.baseUrl}/connections/connect`, { databaseUri });
+  discoverSchemas(databaseUri: string): Observable<DiscoverSchemasResponse> {
+    return this.http.post<DiscoverSchemasResponse>(`${this.baseUrl}/connections/discover-schemas`, { databaseUri });
   }
 
-  getTables(sessionId: string): Observable<TableSummary[]> {
-    return this.http.get<TableSummary[]>(`${this.baseUrl}/connections/${sessionId}/tables`);
+  connectDatabase(databaseUri: string, selectedSchemas?: string[]): Observable<ConnectResponse> {
+    return this.http.post<ConnectResponse>(`${this.baseUrl}/connections/connect`, {
+      databaseUri,
+      selectedSchemas: selectedSchemas ?? null
+    });
+  }
+
+  connectSampleDatabase(sessionId?: string): Observable<ConnectResponse> {
+    return this.http.post<ConnectResponse>(`${this.baseUrl}/connections/connect-sample`, {
+      sessionId: sessionId ?? null
+    });
   }
 
   disconnect(sessionId: string): Observable<void> {

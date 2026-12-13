@@ -1,8 +1,11 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using QuerySmith.Api.Configuration;
 using QuerySmith.Api.Models;
 using QuerySmith.Api.Services;
+using QuerySmith.Api.Services.Interfaces;
 
 namespace QuerySmith.Api.Controllers;
 
@@ -10,26 +13,31 @@ namespace QuerySmith.Api.Controllers;
 [Route("api/chat")]
 public sealed partial class ChatController : ControllerBase
 {
+    private const int MaxContextTables = 12;
+
     private readonly SessionStoreService _sessionStore;
-    private readonly OllamaEmbeddingService _embeddingService;
-    private readonly QdrantSchemaService _qdrantService;
-    private readonly LlmQueryService _llmService;
+    private readonly IEmbeddingService _embeddingService;
+    private readonly IVectorSchemaService _vectorService;
+    private readonly ILlmQueryService _llmService;
     private readonly SqlExecutionService _sqlService;
+    private readonly VectorStoreOptions _vectorOptions;
     private readonly ILogger<ChatController> _logger;
 
     public ChatController(
         SessionStoreService sessionStore,
-        OllamaEmbeddingService embeddingService,
-        QdrantSchemaService qdrantService,
-        LlmQueryService llmService,
+        IEmbeddingService embeddingService,
+        IVectorSchemaService vectorService,
+        ILlmQueryService llmService,
         SqlExecutionService sqlService,
+        IOptions<QuerySmithOptions> options,
         ILogger<ChatController> logger)
     {
         _sessionStore = sessionStore;
         _embeddingService = embeddingService;
-        _qdrantService = qdrantService;
+        _vectorService = vectorService;
         _llmService = llmService;
         _sqlService = sqlService;
+        _vectorOptions = options.Value.VectorStore;
         _logger = logger;
     }
 
@@ -47,37 +55,52 @@ public sealed partial class ChatController : ControllerBase
 
         try
         {
+            if (session.Tables.Count == 0)
+            {
+                return Ok(EmptyResponse(
+                    $"The connected database **{session.DatabaseName}** currently has no tables or views to query. Create or seed some tables first, then reconnect."));
+            }
+
             var searchText = session.History.Count > 0
                 ? $"{request.Message}\nPrevious context: {session.History[^1].Content}"
                 : request.Message;
 
             var questionVector = await _embeddingService.EmbedSingleAsync(searchText, cancellationToken);
-            var qdrantSchemas = await _qdrantService.SearchRelevantSchemasAsync(
-                request.SessionId,
+            var vectorChunks = await _vectorService.SearchRelevantSchemasAsync(
+                session.VectorSessionId,
+                session.DatabaseId,
                 questionVector,
-                limit: 10,
+                limit: _vectorOptions.DefaultTopK,
                 cancellationToken: cancellationToken);
 
-            // Merge exact + fuzzy table matches from session.Tables so table names & typos are handled deterministically
+            // Merge exact + fuzzy table matches with pgvector semantic results
             var (matchedSchemas, typoNote) = MatchTablesFromPrompt(request.Message, session.Tables);
-            var relevantSchemas = matchedSchemas
-                .Concat(qdrantSchemas)
+            var seedSchemas = matchedSchemas
+                .Concat(vectorChunks.Select(c => c.SchemaContent))
                 .Distinct()
-                .Take(12)
                 .ToList();
 
-            if (relevantSchemas.Count == 0)
+            if (seedSchemas.Count == 0)
             {
-                relevantSchemas = session.Tables.Take(10).Select(t => t.SchemaText).ToList();
-                _logger.LogWarning("Session {SessionId}: Qdrant returned 0 chunks, falling back to first {Count} cached tables",
-                    request.SessionId, relevantSchemas.Count);
+                _logger.LogWarning(
+                    "Session {SessionId} (DB {DatabaseId}): pgvector and lexical matching returned 0 schemas for '{Message}'.",
+                    request.SessionId, session.DatabaseId, request.Message);
+
+                var sampleNames = string.Join(", ", session.Tables.Take(10).Select(t => $"`{t.SchemaName}.{t.TableName}`"));
+                var clarification = $"I couldn't find any matching tables in **{session.DatabaseName}** for that question. " +
+                    $"Could you clarify which table you're asking about? Available tables include: {sampleNames}.";
+
+                _sessionStore.AppendHistory(request.SessionId, request.Message, clarification);
+
+                return Ok(EmptyResponse(clarification));
             }
-            else
-            {
-                var tableHeaders = relevantSchemas.Select(s => s.Split('\n')[0].Trim());
-                _logger.LogInformation("Session {SessionId}: Using {Count} table schemas for LLM: {Tables}",
-                    request.SessionId, relevantSchemas.Count, string.Join(", ", tableHeaders));
-            }
+
+            // Expand 1-hop foreign-key relationships so JOINs have full context
+            var relevantSchemas = ExpandForeignKeySchemas(seedSchemas, session.Tables, MaxContextTables);
+
+            var tableHeaders = relevantSchemas.Select(s => s.Split('\n')[0].Trim());
+            _logger.LogInformation("Session {SessionId} (DB {DatabaseId}): Using {Count} table schemas for LLM: {Tables}",
+                request.SessionId, session.DatabaseId, relevantSchemas.Count, string.Join(", ", tableHeaders));
 
             var allTableNames = session.Tables
                 .Select(t => $"{t.SchemaName}.{t.TableName}")
@@ -116,6 +139,78 @@ public sealed partial class ChatController : ControllerBase
         }
     }
 
+    private static ChatQueryResponse EmptyResponse(string explanation) => new(
+        IsWrite: false,
+        Sql: string.Empty,
+        Explanation: explanation,
+        Columns: null,
+        Rows: null,
+        Truncated: false,
+        Chart: null,
+        EstimatedRowsAffected: null,
+        Warning: null
+    );
+
+    private static IReadOnlyList<string> ExpandForeignKeySchemas(
+        IReadOnlyList<string> seedSchemaTexts,
+        IReadOnlyList<TableSummaryDto> allTables,
+        int maxTables = MaxContextTables)
+    {
+        var byFullName = allTables.ToDictionary(
+            t => $"{t.SchemaName}.{t.TableName}".ToLowerInvariant(),
+            t => t);
+
+        var selected = new List<string>(seedSchemaTexts);
+        var selectedSet = new HashSet<string>(seedSchemaTexts, StringComparer.Ordinal);
+
+        var seedTables = allTables.Where(t => selectedSet.Contains(t.SchemaText)).ToList();
+
+        // Outgoing FKs: tables referenced by seed tables
+        foreach (var table in seedTables)
+        {
+            foreach (var col in table.Columns)
+            {
+                if (selected.Count >= maxTables)
+                    return selected;
+
+                if (string.IsNullOrWhiteSpace(col.ForeignKeyTarget))
+                    continue;
+
+                var targetTableName = col.ForeignKeyTarget.Split('(')[0].Trim().ToLowerInvariant();
+                if (byFullName.TryGetValue(targetTableName, out var targetTable) &&
+                    selectedSet.Add(targetTable.SchemaText))
+                {
+                    selected.Add(targetTable.SchemaText);
+                }
+            }
+        }
+
+        // Incoming FKs: tables that reference any seed table
+        var seedFullNames = seedTables
+            .Select(t => $"{t.SchemaName}.{t.TableName}".ToLowerInvariant())
+            .ToHashSet();
+
+        foreach (var table in allTables)
+        {
+            if (selected.Count >= maxTables)
+                break;
+
+            if (selectedSet.Contains(table.SchemaText))
+                continue;
+
+            var referencesSeed = table.Columns.Any(c =>
+                !string.IsNullOrWhiteSpace(c.ForeignKeyTarget) &&
+                seedFullNames.Contains(c.ForeignKeyTarget.Split('(')[0].Trim().ToLowerInvariant()));
+
+            if (referencesSeed && selectedSet.Add(table.SchemaText))
+            {
+                selected.Add(table.SchemaText);
+            }
+        }
+
+        return selected;
+    }
+
     private static (List<string> MatchedSchemas, string? TypoNote) MatchTablesFromPrompt(
         string prompt,
         IReadOnlyList<TableSummaryDto> tables)
@@ -134,7 +229,6 @@ public sealed partial class ChatController : ControllerBase
         {
             var hasDot = token.Contains('.');
 
-            // 1. Exact match on schema.table or table_name
             var exactMatches = tables.Where(t =>
             {
                 var full = $"{t.SchemaName}.{t.TableName}".ToLowerInvariant();
@@ -149,7 +243,6 @@ public sealed partial class ChatController : ControllerBase
                 continue;
             }
 
-            // 2. Fuzzy typo check (especially for schema-qualified tokens like macen.blog or underscore names)
             if (hasDot || token.Contains('_'))
             {
                 var maxDist = hasDot ? 3 : 2;

@@ -1,3 +1,16 @@
+export interface SchemaInfo {
+  name: string;
+  tableCount: number;
+  isSystemOrPlatform: boolean;
+  selectedByDefault: boolean;
+  categoryReason: string | null;
+}
+
+export interface DiscoverSchemasResponse {
+  databaseName: string;
+  schemas: SchemaInfo[];
+}
+
 export interface ColumnSummary {
   name: string;
   dataType: string;

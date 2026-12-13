@@ -1,6 +1,29 @@
 namespace QuerySmith.Api.Models;
 
-public sealed record ConnectRequest(string DatabaseUri);
+public sealed record DiscoverSchemasRequest(string DatabaseUri);
+
+public sealed record SchemaInfoDto(
+    string Name,
+    int TableCount,
+    bool IsSystemOrPlatform,
+    bool SelectedByDefault,
+    string? CategoryReason
+);
+
+public sealed record DiscoverSchemasResponse(
+    string DatabaseName,
+    IReadOnlyList<SchemaInfoDto> Schemas
+);
+
+public sealed record ConnectRequest(
+    string DatabaseUri,
+    string? SessionId = null,
+    IReadOnlyList<string>? SelectedSchemas = null
+);
+
+public sealed record ConnectSampleRequest(
+    string? SessionId = null
+);
 
 public sealed record ConnectResponse(
     string SessionId,

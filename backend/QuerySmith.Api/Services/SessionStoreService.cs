@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using QuerySmith.Api.Configuration;
 using QuerySmith.Api.Models;
+using QuerySmith.Api.Services.Interfaces;
 
 namespace QuerySmith.Api.Services;
 
@@ -11,6 +12,8 @@ public sealed record ChatTurn(string Role, string Content);
 public sealed record SessionData(
     string ConnectionString,
     string DatabaseName,
+    string DatabaseId,
+    string VectorSessionId,
     IReadOnlyList<TableSummaryDto> Tables,
     IReadOnlyList<ChatTurn> History
 );
@@ -21,46 +24,56 @@ public sealed class SessionStoreService
 
     private sealed class EncryptedSessionPayload
     {
-        public string EncryptedConnectionString { get; init; } = string.Empty;
-        public string DatabaseName { get; init; } = string.Empty;
-        public IReadOnlyList<TableSummaryDto> Tables { get; init; } = [];
+        public string EncryptedConnectionString { get; set; } = string.Empty;
+        public string DatabaseName { get; set; } = string.Empty;
+        public string DatabaseId { get; set; } = string.Empty;
+        public string VectorSessionId { get; set; } = string.Empty;
+        public IReadOnlyList<TableSummaryDto> Tables { get; set; } = [];
         public List<ChatTurn> History { get; } = [];
         public object SyncLock { get; } = new();
     }
 
     private readonly IMemoryCache _cache;
     private readonly IDataProtector _protector;
-    private readonly QdrantSchemaService _qdrantService;
+    private readonly IVectorSchemaService _vectorService;
     private readonly ILogger<SessionStoreService> _logger;
-    private readonly TimeSpan _slidingTtl;
+
+    public TimeSpan SlidingTtl { get; }
 
     public SessionStoreService(
         IMemoryCache cache,
         IDataProtectionProvider dataProtectionProvider,
-        QdrantSchemaService qdrantService,
+        IVectorSchemaService vectorService,
         ILogger<SessionStoreService> logger,
         IOptions<QuerySmithOptions> options)
     {
         _cache = cache;
         _protector = dataProtectionProvider.CreateProtector("QuerySmith.SessionConnectionString.v1");
-        _qdrantService = qdrantService;
+        _vectorService = vectorService;
         _logger = logger;
-        _slidingTtl = TimeSpan.FromMinutes(Math.Max(5, options.Value.Security.SessionTimeoutMinutes));
+        SlidingTtl = TimeSpan.FromMinutes(Math.Max(5, options.Value.Security.SessionTimeoutMinutes));
     }
 
-    public string CreateSession(string connectionString, string databaseName, IReadOnlyList<TableSummaryDto> tables)
+    public string CreateSession(
+        string connectionString,
+        string databaseName,
+        string databaseId,
+        IReadOnlyList<TableSummaryDto> tables,
+        string? vectorSessionId = null)
     {
         var sessionId = Guid.NewGuid().ToString("N");
         var payload = new EncryptedSessionPayload
         {
             EncryptedConnectionString = _protector.Protect(connectionString),
             DatabaseName = databaseName,
+            DatabaseId = databaseId,
+            VectorSessionId = string.IsNullOrWhiteSpace(vectorSessionId) ? sessionId : vectorSessionId,
             Tables = tables
         };
 
         var entryOptions = new MemoryCacheEntryOptions
         {
-            SlidingExpiration = _slidingTtl
+            SlidingExpiration = SlidingTtl
         };
 
         entryOptions.RegisterPostEvictionCallback((key, value, reason, state) =>
@@ -72,18 +85,48 @@ public sealed class SessionStoreService
             {
                 try
                 {
-                    await _qdrantService.DeleteSessionSchemasAsync(sessionId);
-                    _logger.LogInformation("Cleared Qdrant schemas for expired session {SessionId} (reason: {Reason})", sessionId, reason);
+                    await _vectorService.DeleteSessionAsync(sessionId);
+                    _logger.LogInformation("Cleared pgvector schemas for expired session {SessionId} (reason: {Reason})",
+                        sessionId, reason);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Failed to clear Qdrant schemas for expired session {SessionId}", sessionId);
+                    _logger.LogWarning(ex, "Failed to clear pgvector schemas for expired session {SessionId}", sessionId);
                 }
             });
         });
 
         _cache.Set(GetCacheKey(sessionId), payload, entryOptions);
         return sessionId;
+    }
+
+    public string? SwitchDatabase(
+        string sessionId,
+        string newConnectionString,
+        string newDatabaseName,
+        string newDatabaseId,
+        IReadOnlyList<TableSummaryDto> newTables,
+        string? newVectorSessionId = null)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+            return null;
+
+        if (!_cache.TryGetValue(GetCacheKey(sessionId), out EncryptedSessionPayload? payload) || payload is null)
+            return null;
+
+        string previousDatabaseId;
+        lock (payload.SyncLock)
+        {
+            previousDatabaseId = payload.DatabaseId;
+            payload.EncryptedConnectionString = _protector.Protect(newConnectionString);
+            payload.DatabaseName = newDatabaseName;
+            payload.DatabaseId = newDatabaseId;
+            payload.VectorSessionId = string.IsNullOrWhiteSpace(newVectorSessionId) ? sessionId : newVectorSessionId;
+            payload.Tables = newTables;
+            payload.History.Clear();
+        }
+
+        return previousDatabaseId;
     }
 
     public SessionData? GetSession(string sessionId)
@@ -94,14 +137,18 @@ public sealed class SessionStoreService
         if (!_cache.TryGetValue(GetCacheKey(sessionId), out EncryptedSessionPayload? payload) || payload is null)
             return null;
 
-        var decrypted = _protector.Unprotect(payload.EncryptedConnectionString);
-        List<ChatTurn> snapshot;
         lock (payload.SyncLock)
         {
-            snapshot = [.. payload.History];
+            var decrypted = _protector.Unprotect(payload.EncryptedConnectionString);
+            List<ChatTurn> snapshot = [.. payload.History];
+            return new SessionData(
+                decrypted,
+                payload.DatabaseName,
+                payload.DatabaseId,
+                payload.VectorSessionId,
+                payload.Tables,
+                snapshot);
         }
-
-        return new SessionData(decrypted, payload.DatabaseName, payload.Tables, snapshot);
     }
 
     public void AppendHistory(string sessionId, string userMessage, string assistantSummary)

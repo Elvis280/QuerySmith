@@ -1,19 +1,125 @@
 using System.Text;
 using Npgsql;
+using NpgsqlTypes;
 using QuerySmith.Api.Models;
 
 namespace QuerySmith.Api.Services;
 
 public sealed class PostgresSchemaService
 {
-    public async Task<IReadOnlyList<TableSummaryDto>> ExtractSchemaAsync(
+    private static readonly HashSet<string> PostgresSystemSchemas = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pg_catalog",
+        "information_schema",
+        "pg_toast"
+    };
+
+    private static readonly HashSet<string> PlatformManagedSchemas = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Supabase
+        "auth", "storage", "realtime", "supabase_functions", "supabase_migrations",
+        "extensions", "graphql", "graphql_public", "pgsodium", "pgsodium_masks",
+        "vault", "net", "cron", "pgtle",
+        // Neon / RDS / Heroku / Citus / Timescale / Poolers
+        "neon_auth", "rdsadmin", "heroku_ext", "pgbouncer", "repack",
+        "timescaledb_information", "citus", "columnar"
+    };
+
+    private static (bool IsSystemOrPlatform, string? Reason) ClassifySchema(string schemaName)
+    {
+        if (PostgresSystemSchemas.Contains(schemaName) ||
+            schemaName.StartsWith("pg_temp_", StringComparison.OrdinalIgnoreCase) ||
+            schemaName.StartsWith("pg_toast_temp_", StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, "PostgreSQL system schema");
+        }
+
+        if (PlatformManagedSchemas.Contains(schemaName) ||
+            schemaName.StartsWith("_timescaledb_", StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, "Platform-managed schema");
+        }
+
+        return (false, null);
+    }
+
+    public async Task<IReadOnlyList<SchemaInfoDto>> DiscoverSchemasAsync(
         string connectionString,
         CancellationToken cancellationToken = default)
     {
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync(cancellationToken);
+        return await DiscoverSchemasCoreAsync(conn, cancellationToken);
+    }
 
-        // 1. Fetch user tables + approximate row count from pg_class
+    private static async Task<IReadOnlyList<SchemaInfoDto>> DiscoverSchemasCoreAsync(
+        NpgsqlConnection conn,
+        CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT
+                n.nspname AS schema_name,
+                COUNT(c.oid) FILTER (WHERE c.relkind IN ('r', 'p', 'v'))::int AS table_count
+            FROM pg_catalog.pg_namespace n
+            LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid
+            GROUP BY n.nspname
+            ORDER BY n.nspname;
+            """;
+
+        var schemas = new List<SchemaInfoDto>();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var name = reader.GetString(0);
+            var tableCount = reader.GetInt32(1);
+            var (isRestricted, reason) = ClassifySchema(name);
+
+            schemas.Add(new SchemaInfoDto(
+                Name: name,
+                TableCount: tableCount,
+                IsSystemOrPlatform: isRestricted,
+                SelectedByDefault: !isRestricted,
+                CategoryReason: reason
+            ));
+        }
+
+        return schemas
+            .OrderByDescending(s => s.SelectedByDefault)
+            .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<TableSummaryDto>> ExtractSchemaAsync(
+        string connectionString,
+        IReadOnlyCollection<string>? selectedSchemas = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync(cancellationToken);
+
+        string[] targetSchemas;
+        if (selectedSchemas is { Count: > 0 })
+        {
+            targetSchemas = selectedSchemas
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        else
+        {
+            var discovered = await DiscoverSchemasCoreAsync(conn, cancellationToken);
+            targetSchemas = discovered
+                .Where(s => s.SelectedByDefault)
+                .Select(s => s.Name)
+                .ToArray();
+        }
+
+        if (targetSchemas.Length == 0)
+            return [];
+
+        // 1. Fetch tables + approximate row count from pg_class filtered to selected schemas
         const string tablesSql = """
             SELECT
                 n.nspname AS schema_name,
@@ -22,14 +128,15 @@ public sealed class PostgresSchemaService
             FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE c.relkind IN ('r', 'p', 'v')
-              AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND n.nspname = ANY(@schemas)
             ORDER BY n.nspname, c.relname;
             """;
 
         var tables = new List<(string Schema, string Table, long EstRows)>();
         await using (var cmd = new NpgsqlCommand(tablesSql, conn))
-        await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
         {
+            cmd.Parameters.Add("schemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = targetSchemas;
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 tables.Add((
@@ -61,15 +168,16 @@ public sealed class PostgresSchemaService
             LEFT JOIN LATERAL unnest(con.confkey) WITH ORDINALITY AS fk(attnum, ord) ON con.contype = 'f' AND fk.ord = k.ord
             LEFT JOIN pg_catalog.pg_attribute fa ON fa.attrelid = fc.oid AND fa.attnum = fk.attnum
             WHERE con.contype IN ('p', 'f')
-              AND n.nspname NOT IN ('pg_catalog', 'information_schema');
+              AND n.nspname = ANY(@schemas);
             """;
 
         var pkSet = new HashSet<(string Schema, string Table, string Column)>();
         var fkMap = new Dictionary<(string Schema, string Table, string Column), string>();
 
         await using (var cmd = new NpgsqlCommand(constraintsSql, conn))
-        await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
         {
+            cmd.Parameters.Add("schemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = targetSchemas;
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 var key = (reader.GetString(0), reader.GetString(1), reader.GetString(2));
@@ -85,7 +193,7 @@ public sealed class PostgresSchemaService
             }
         }
 
-        // 3. Fetch all columns directly from pg_attribute (orders of magnitude faster than information_schema)
+        // 3. Fetch all columns directly from pg_attribute filtered to selected schemas
         const string columnsSql = """
             SELECT
                 n.nspname AS table_schema,
@@ -97,7 +205,7 @@ public sealed class PostgresSchemaService
             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE c.relkind IN ('r', 'p', 'v')
-              AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND n.nspname = ANY(@schemas)
               AND a.attnum > 0
               AND NOT a.attisdropped
             ORDER BY n.nspname, c.relname, a.attnum;
@@ -105,8 +213,9 @@ public sealed class PostgresSchemaService
 
         var columnsByTable = new Dictionary<(string Schema, string Table), List<ColumnSummaryDto>>();
         await using (var cmd = new NpgsqlCommand(columnsSql, conn))
-        await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
         {
+            cmd.Parameters.Add("schemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = targetSchemas;
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 var schema = reader.GetString(0);
