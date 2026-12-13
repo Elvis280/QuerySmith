@@ -85,6 +85,8 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
           <div class="product-visual">
             <app-tilted-card
               imageSrc="/image.webp?v=2"
+              imageSrcSet="/image-640.webp 640w, /image-1024.webp 1024w, /image.webp?v=2 1812w"
+              imageSizes="(max-width: 900px) calc(100vw - 40px), 62vw"
               altText="QuerySmith chat interface showing natural-language SQL generation, table results, and visualizations"
               captionText="QuerySmith Workspace"
               containerWidth="100%"

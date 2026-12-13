@@ -94,7 +94,11 @@ const step = (
             <img
               class="tilted-card__img"
               [src]="imageSrc"
+              [attr.srcset]="imageSrcSet || null"
+              [attr.sizes]="imageSizes || null"
               [alt]="altText"
+              loading="lazy"
+              decoding="async"
               draggable="false"
               [style.--tc-depth]="-24"
               [style.top]="'-' + bleed() + 'px'"
@@ -254,6 +258,8 @@ export class TiltedCardComponent implements AfterViewInit, OnChanges, OnDestroy 
   @ViewChild('captionEl') captionRef?: ElementRef<HTMLElement>;
 
   @Input() imageSrc = '';
+  @Input() imageSrcSet = '';
+  @Input() imageSizes = '';
   @Input() altText = 'Tilted card image';
   @Input() captionText = '';
   @Input() containerHeight: number | string = '300px';
