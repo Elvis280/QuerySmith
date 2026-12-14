@@ -20,6 +20,7 @@ public sealed class ConnectionController : ControllerBase
     private readonly IEmbeddingService _embeddingService;
     private readonly IVectorSchemaService _vectorService;
     private readonly SessionStoreService _sessionStore;
+    private readonly UserStoreService _userStore;
     private readonly SecurityOptions _security;
     private readonly SampleDatabaseOptions _sampleDb;
     private readonly ILogger<ConnectionController> _logger;
@@ -29,6 +30,7 @@ public sealed class ConnectionController : ControllerBase
         IEmbeddingService embeddingService,
         IVectorSchemaService vectorService,
         SessionStoreService sessionStore,
+        UserStoreService userStore,
         IOptions<QuerySmithOptions> options,
         ILogger<ConnectionController> logger)
     {
@@ -36,6 +38,7 @@ public sealed class ConnectionController : ControllerBase
         _embeddingService = embeddingService;
         _vectorService = vectorService;
         _sessionStore = sessionStore;
+        _userStore = userStore;
         _security = options.Value.Security;
         _sampleDb = options.Value.SampleDatabase;
         _logger = logger;
@@ -66,6 +69,13 @@ public sealed class ConnectionController : ControllerBase
         [FromBody] ConnectSampleRequest? request,
         CancellationToken cancellationToken)
     {
+        var currentUser = _userStore.ValidateBearerToken(Request.Headers.Authorization);
+        if (currentUser is null || !currentUser.IsTestUser)
+        {
+            return Task.FromResult<ActionResult<ConnectResponse>>(
+                StatusCode(403, new { error = "Sample database is accessible through the Test User account. Please sign in as Test User." }));
+        }
+
         if (string.IsNullOrWhiteSpace(_sampleDb.ConnectionString))
         {
             return Task.FromResult<ActionResult<ConnectResponse>>(
@@ -81,9 +91,12 @@ public sealed class ConnectionController : ControllerBase
 
             return await ConnectInternalAsync(
                 connBuilder,
+                _sampleDb.ConnectionString,
                 [SampleSchemaName],
                 request?.SessionId,
                 isSample: true,
+                currentUser,
+                existingSavedId: null,
                 cancellationToken);
         }, "Failed to connect to sample database");
     }
@@ -94,6 +107,7 @@ public sealed class ConnectionController : ControllerBase
         CancellationToken cancellationToken) =>
         ExecuteConnectionActionAsync(async () =>
         {
+            var currentUser = _userStore.ValidateBearerToken(Request.Headers.Authorization);
             var connBuilder = UriSafetyValidator.ParseAndValidate(
                 request.DatabaseUri,
                 _security.AllowPrivateNetworkConnections,
@@ -101,14 +115,115 @@ public sealed class ConnectionController : ControllerBase
 
             var sampleSchema = SampleSchemaName;
             var isSample = IsSampleConnection(connBuilder) && IsSampleOnlySchema(request.SelectedSchemas, sampleSchema);
+            var effectiveSchemas = isSample ? [sampleSchema] : request.SelectedSchemas;
+
+            if (currentUser is not null)
+            {
+                var candidateDbId = isSample
+                    ? PgVectorSchemaService.SampleDatabaseId
+                    : UserStoreService.ComputeUserDatabaseId(connBuilder, effectiveSchemas);
+                if (await _userStore.ExistsUserDatabaseAsync(currentUser.Id, candidateDbId, cancellationToken))
+                {
+                    return Conflict(new
+                    {
+                        error = "This database is already saved to your account. Connect to it from Saved Databases, or delete it first to save again."
+                    });
+                }
+            }
 
             return await ConnectInternalAsync(
                 connBuilder,
-                isSample ? [sampleSchema] : request.SelectedSchemas,
+                request.DatabaseUri.Trim(),
+                effectiveSchemas,
                 request.SessionId,
                 isSample,
+                currentUser,
+                existingSavedId: null,
                 cancellationToken);
         }, "Failed to connect or index schema");
+
+    [HttpGet("saved")]
+    public async Task<ActionResult<IReadOnlyList<SavedDatabaseDto>>> GetSavedDatabases(CancellationToken cancellationToken)
+    {
+        var currentUser = _userStore.ValidateBearerToken(Request.Headers.Authorization);
+        if (currentUser is null)
+            return Unauthorized(new { error = "Please sign in to view saved databases." });
+
+        var records = await _userStore.GetUserDatabasesAsync(currentUser.Id, cancellationToken);
+        var vectorSessionId = UserStoreService.GetUserVectorSessionId(currentUser.Id);
+        var result = new List<SavedDatabaseDto>(records.Count);
+
+        foreach (var rec in records)
+        {
+            var checkSessionId = rec.IsSample ? PgVectorSchemaService.SampleSessionId : vectorSessionId;
+            var cached = await _vectorService.HasEmbeddingsAsync(checkSessionId, rec.DatabaseId, cancellationToken);
+            result.Add(new SavedDatabaseDto(
+                Id: rec.Id.ToString("D"),
+                DatabaseId: rec.DatabaseId,
+                DatabaseName: rec.DatabaseName,
+                MaskedUri: rec.MaskedUri,
+                SelectedSchemas: rec.SelectedSchemas,
+                IsSample: rec.IsSample,
+                HasCachedEmbeddings: cached,
+                LastConnectedAt: rec.LastConnectedAt));
+        }
+
+        return Ok(result);
+    }
+
+    [HttpPost("saved/{savedId:guid}/connect")]
+    public Task<ActionResult<ConnectResponse>> ConnectSavedDatabase(
+        Guid savedId,
+        [FromBody] ConnectSavedDatabaseRequest? request,
+        CancellationToken cancellationToken) =>
+        ExecuteConnectionActionAsync(async () =>
+        {
+            var currentUser = _userStore.ValidateBearerToken(Request.Headers.Authorization);
+            if (currentUser is null)
+                return Unauthorized(new { error = "Please sign in to connect a saved database." });
+
+            var saved = await _userStore.GetUserDatabaseAsync(currentUser.Id, savedId, cancellationToken);
+            if (saved is null)
+                return NotFound(new { error = "Saved database not found." });
+
+            if (string.IsNullOrWhiteSpace(saved.DecryptedUri))
+                return BadRequest(new { error = "Saved connection URI could not be decrypted. Please reconnect with your URI." });
+
+            var connBuilder = UriSafetyValidator.ParseAndValidate(
+                saved.DecryptedUri,
+                _security.AllowPrivateNetworkConnections,
+                _security.CommandTimeoutSeconds);
+
+            return await ConnectInternalAsync(
+                connBuilder,
+                saved.DecryptedUri,
+                saved.SelectedSchemas,
+                request?.SessionId,
+                saved.IsSample,
+                currentUser,
+                existingSavedId: saved.Id,
+                cancellationToken);
+        }, "Failed to connect to saved database");
+
+    [HttpDelete("saved/{savedId:guid}")]
+    public async Task<IActionResult> DeleteSavedDatabase(Guid savedId, CancellationToken cancellationToken)
+    {
+        var currentUser = _userStore.ValidateBearerToken(Request.Headers.Authorization);
+        if (currentUser is null)
+            return Unauthorized(new { error = "Please sign in to delete a saved database." });
+
+        var deleted = await _userStore.DeleteUserDatabaseAsync(currentUser.Id, savedId, cancellationToken);
+        if (deleted is null)
+            return NotFound(new { error = "Saved database not found." });
+
+        if (!deleted.IsSample)
+        {
+            var vectorSessionId = UserStoreService.GetUserVectorSessionId(currentUser.Id);
+            await _vectorService.DeleteDatabaseAsync(vectorSessionId, deleted.DatabaseId, cancellationToken);
+        }
+
+        return NoContent();
+    }
 
     private async Task<ActionResult<T>> ExecuteConnectionActionAsync<T>(
         Func<Task<ActionResult<T>>> action,
@@ -135,9 +250,12 @@ public sealed class ConnectionController : ControllerBase
 
     private async Task<ActionResult<ConnectResponse>> ConnectInternalAsync(
         NpgsqlConnectionStringBuilder connBuilder,
+        string rawUri,
         IReadOnlyList<string>? selectedSchemas,
         string? requestedSessionId,
         bool isSample,
+        AuthenticatedUser? currentUser,
+        Guid? existingSavedId,
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
@@ -154,16 +272,26 @@ public sealed class ConnectionController : ControllerBase
             ? _sessionStore.GetSession(requestedSessionId)
             : null;
 
+        var isPersistentUserDb = !isSample && currentUser is not null;
         var databaseId = isSample
             ? PgVectorSchemaService.SampleDatabaseId
-            : Guid.NewGuid().ToString("N");
+            : isPersistentUserDb
+                ? UserStoreService.ComputeUserDatabaseId(connBuilder, selectedSchemas)
+                : Guid.NewGuid().ToString("N");
+
+        var persistentVectorSessionId = isSample
+            ? PgVectorSchemaService.SampleSessionId
+            : isPersistentUserDb
+                ? UserStoreService.GetUserVectorSessionId(currentUser!.Id)
+                : null;
+
         string sessionId;
-        var vectorSessionId = isSample ? PgVectorSchemaService.SampleSessionId : string.Empty;
+        var vectorSessionId = persistentVectorSessionId ?? string.Empty;
 
         if (existingSession is not null)
         {
             sessionId = requestedSessionId!;
-            if (!isSample)
+            if (persistentVectorSessionId is null)
                 vectorSessionId = sessionId;
         }
         else
@@ -173,17 +301,40 @@ public sealed class ConnectionController : ControllerBase
                 databaseName,
                 databaseId,
                 tables,
-                isSample ? PgVectorSchemaService.SampleSessionId : null);
-            if (!isSample)
+                persistentVectorSessionId);
+            if (persistentVectorSessionId is null)
                 vectorSessionId = sessionId;
         }
 
-        // 2. For the sample DB, reuse persistent Neon pgvector embeddings and skip Gemini embedding if already stored.
+        // 2. For the sample DB or a signed-in user's saved DB, reuse persistent Neon pgvector embeddings.
         if (tables.Count > 0)
         {
             if (isSample)
             {
                 await EnsureSampleEmbeddingsAsync(tables, schemaMs, cancellationToken);
+            }
+            else if (isPersistentUserDb)
+            {
+                if (await _vectorService.HasEmbeddingsAsync(vectorSessionId, databaseId, cancellationToken))
+                {
+                    _logger.LogInformation(
+                        "User {UserId} (DB {DatabaseId}): reused cached Neon pgvector embeddings for {TableCount} tables (extracted in {SchemaMs}ms, skipped Gemini embedding).",
+                        currentUser!.Id, databaseId, tables.Count, schemaMs);
+                }
+                else
+                {
+                    var neverExpires = new DateTimeOffset(9999, 12, 31, 23, 59, 59, TimeSpan.Zero);
+                    var (embedMs, vectorMs) = await EmbedAndUpsertTablesAsync(
+                        vectorSessionId,
+                        databaseId,
+                        tables,
+                        neverExpires,
+                        cancellationToken);
+
+                    _logger.LogInformation(
+                        "User {UserId} (DB {DatabaseId}): extracted {TableCount} tables in {SchemaMs}ms, embedded via Gemini in {EmbedMs}ms, stored permanently in Neon pgvector in {VectorMs}ms",
+                        currentUser!.Id, databaseId, tables.Count, schemaMs, embedMs, vectorMs);
+                }
             }
             else
             {
@@ -200,10 +351,36 @@ public sealed class ConnectionController : ControllerBase
             }
         }
 
+        // Save or touch connection in Neon for signed-in users
+        string? savedDatabaseId = existingSavedId?.ToString("D");
+        if (currentUser is not null)
+        {
+            if (existingSavedId is not null)
+            {
+                await _userStore.TouchUserDatabaseAsync(currentUser.Id, databaseId, cancellationToken);
+            }
+            else
+            {
+                var savedSchemas = selectedSchemas is { Count: > 0 }
+                    ? selectedSchemas
+                    : tables.Select(t => t.SchemaName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var savedGuid = await _userStore.SaveUserDatabaseAsync(
+                    currentUser.Id,
+                    databaseId,
+                    isSample ? "Sample PostgreSQL" : databaseName,
+                    rawUri,
+                    savedSchemas,
+                    isSample,
+                    cancellationToken);
+                savedDatabaseId = savedGuid.ToString("D");
+            }
+        }
+
         // 3. Only after new connection, extraction, embedding, and pgvector storage all succeeded:
-        //    switch the active database on the session and delete the previous database's embeddings.
+        //    switch the active database on the session and delete the previous ephemeral database's embeddings.
         if (existingSession is not null)
         {
+            var previousVectorSessionId = existingSession.VectorSessionId;
             var previousDatabaseId = _sessionStore.SwitchDatabase(
                 sessionId,
                 connectionString,
@@ -214,7 +391,8 @@ public sealed class ConnectionController : ControllerBase
 
             if (!string.IsNullOrWhiteSpace(previousDatabaseId)
                 && previousDatabaseId != databaseId
-                && previousDatabaseId != PgVectorSchemaService.SampleDatabaseId)
+                && previousDatabaseId != PgVectorSchemaService.SampleDatabaseId
+                && !previousVectorSessionId.StartsWith("user-", StringComparison.Ordinal))
             {
                 await _vectorService.DeleteDatabaseAsync(sessionId, previousDatabaseId, cancellationToken);
                 _logger.LogInformation(
@@ -227,7 +405,8 @@ public sealed class ConnectionController : ControllerBase
             SessionId: sessionId,
             DatabaseName: databaseName,
             IndexedTablesCount: tables.Count,
-            Tables: tables
+            Tables: tables,
+            SavedDatabaseId: savedDatabaseId
         ));
     }
 

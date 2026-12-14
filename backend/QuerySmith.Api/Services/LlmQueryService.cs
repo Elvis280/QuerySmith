@@ -79,7 +79,8 @@ public sealed class LlmQueryService : ILlmQueryService
                    - "pie": small categorical breakdowns of 2 to 7 slices representing parts of a whole.
                    - "bar": categorical comparisons or ranked totals of roughly 2 to 20 items.
                    - "line": time-series or ordered sequential trends (dates, months, years, timestamps) up to ~40 points.
-                 * If the result is a raw row listing (e.g., `SELECT *`, `TOP N` detail rows) or the table/result is large (more than ~25-30 categories/rows), set "recommended": false and "type": "none" — do NOT make a chart for large datasets.
+                 * If the result is a raw row listing (e.g., `SELECT *`, `TOP N` detail rows) or the table/result is large (more than ~25-30 categories/rows), set "recommended": false and "type": "none" — do NOT make a chart for large datasets unless the user explicitly asks for a chart.
+                 * EXCEPTION: If the user EXPLICITLY asks for a chart, graph, plot, or visualization (e.g. "as a bar chart", "pie chart", "line chart", "plot"), you MUST set "recommended": true, choose the requested "type" ("bar", "line", or "pie"), set valid "xKey" and "yKey" column aliases, and add a sensible LIMIT (e.g. LIMIT 25) if needed.
             7. Write-operation handling ("Update release 22 to hello", DELETE/INSERT/ALTER/DROP):
                - Set "operation": "WRITE", provide the single PostgreSQL statement in "sql", and explain what it will change in "explanation" (it will be previewed with row-impact estimation, never auto-executed).
             8. Always use schema-qualified table names if provided (e.g. public.orders). Never output multiple statements separated by semicolons.

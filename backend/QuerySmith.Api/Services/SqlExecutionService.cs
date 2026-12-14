@@ -26,7 +26,9 @@ public sealed partial class SqlExecutionService
     public async Task<ChatQueryResponse> EvaluateAndExecuteAsync(
         string connectionString,
         LlmSqlResult llmResult,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool forceChart = false,
+        string? requestedChartType = null)
     {
         var sql = llmResult.Sql.Trim().TrimEnd(';').Trim();
 
@@ -67,7 +69,23 @@ public sealed partial class SqlExecutionService
 
         var (columns, rows, truncated) = await ExecuteReadOnlyAsync(connectionString, sql, cancellationToken);
         var chart = llmResult.Chart;
-        if (chart is not null && chart.Recommended && (truncated || rows.Count > 50 || (chart.Type == "pie" && rows.Count > 10)))
+        if (forceChart && columns.Count >= 2 && rows.Count > 0)
+        {
+            if (chart is null || !chart.Recommended || string.Equals(chart.Type, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                var (xKey, yKey) = InferChartAxes(columns, rows);
+                chart = new ChartRecommendationDto(
+                    Recommended: true,
+                    Type: requestedChartType ?? "bar",
+                    XKey: xKey,
+                    YKey: yKey);
+            }
+            else if (!string.IsNullOrWhiteSpace(requestedChartType))
+            {
+                chart = chart with { Type = requestedChartType };
+            }
+        }
+        else if (chart is not null && chart.Recommended && (truncated || rows.Count > 50 || (chart.Type == "pie" && rows.Count > 10)))
         {
             chart = chart with { Recommended = false, Type = "none" };
         }
@@ -195,6 +213,18 @@ public sealed partial class SqlExecutionService
         }
 
         return 0;
+    }
+
+    private static (string XKey, string YKey) InferChartAxes(
+        IReadOnlyList<string> columns,
+        IReadOnlyList<Dictionary<string, object?>> rows)
+    {
+        var firstRow = rows[0];
+        var yKey = columns.FirstOrDefault(c => firstRow.TryGetValue(c, out var v) && v is sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal)
+            ?? columns[1];
+        var xKey = columns.FirstOrDefault(c => !string.Equals(c, yKey, StringComparison.Ordinal))
+            ?? columns[0];
+        return (xKey, yKey);
     }
 
     private static void EnsureSingleStatement(string sql)

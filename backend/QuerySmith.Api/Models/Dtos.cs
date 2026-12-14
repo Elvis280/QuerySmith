@@ -29,7 +29,8 @@ public sealed record ConnectResponse(
     string SessionId,
     string DatabaseName,
     int IndexedTablesCount,
-    IReadOnlyList<TableSummaryDto> Tables
+    IReadOnlyList<TableSummaryDto> Tables,
+    string? SavedDatabaseId = null
 );
 
 public sealed record TableSummaryDto(
@@ -76,3 +77,36 @@ public sealed class LlmSqlResult
     public string Explanation { get; set; } = string.Empty;
     public ChartRecommendationDto? Chart { get; set; }
 }
+
+public sealed record RegisterRequest(string Name, string Email, string Password);
+
+public sealed record LoginRequest(string Email, string Password);
+
+public sealed record UserProfileDto(
+    string Id,
+    string Name,
+    string Email,
+    bool IsTestUser,
+    DateTimeOffset CreatedAt,
+    string? AvatarUrl = null
+);
+
+public sealed record AuthResponse(
+    string Token,
+    UserProfileDto User
+);
+
+public sealed record SavedDatabaseDto(
+    string Id,
+    string DatabaseId,
+    string DatabaseName,
+    string MaskedUri,
+    IReadOnlyList<string> SelectedSchemas,
+    bool IsSample,
+    bool HasCachedEmbeddings,
+    DateTimeOffset LastConnectedAt
+);
+
+public sealed record ConnectSavedDatabaseRequest(string? SessionId = null);
+
+public sealed record UpdateProfileRequest(string Name, string? AvatarUrl = null);

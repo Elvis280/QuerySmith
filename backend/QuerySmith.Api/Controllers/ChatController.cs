@@ -117,10 +117,13 @@ public sealed partial class ChatController : ControllerBase
             _logger.LogInformation("Session {SessionId}: LLM generated ({Op}) SQL: {Sql}",
                 request.SessionId, llmResult.Operation, llmResult.Sql);
 
+            var (forceChart, requestedChartType) = DetectChartRequest(request.Message);
             var response = await _sqlService.EvaluateAndExecuteAsync(
                 session.ConnectionString,
                 llmResult,
-                cancellationToken);
+                cancellationToken,
+                forceChart,
+                requestedChartType);
 
             var assistantSummary = BuildAssistantHistorySummary(response);
             _sessionStore.AppendHistory(request.SessionId, request.Message, assistantSummary);
@@ -137,6 +140,33 @@ public sealed partial class ChatController : ControllerBase
             _logger.LogError(ex, "Session {SessionId}: Query processing failed", request.SessionId);
             return StatusCode(500, new { error = $"Query processing failed: {ex.Message}" });
         }
+    }
+
+    private static (bool ForceChart, string? ChartType) DetectChartRequest(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return (false, null);
+
+        var lower = message.ToLowerInvariant();
+        var asksForChart =
+            lower.Contains("chart") ||
+            lower.Contains("graph") ||
+            lower.Contains("plot") ||
+            lower.Contains("visualize") ||
+            lower.Contains("visualise") ||
+            lower.Contains("histogram");
+
+        if (!asksForChart)
+            return (false, null);
+
+        if (lower.Contains("pie"))
+            return (true, "pie");
+        if (lower.Contains("line") || lower.Contains("trend"))
+            return (true, "line");
+        if (lower.Contains("bar"))
+            return (true, "bar");
+
+        return (true, null);
     }
 
     private static ChatQueryResponse EmptyResponse(string explanation) => new(

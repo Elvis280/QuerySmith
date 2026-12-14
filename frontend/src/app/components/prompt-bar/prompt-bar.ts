@@ -199,11 +199,6 @@ function parseToken(draft: string): { kind: 'at' | 'slash'; query: string; start
         <canvas #sparkCanvas class="prompt-bar__sparks" aria-hidden="true"></canvas>
 
         <div class="prompt-bar__row-input">
-          <span class="prompt-bar__lead-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2l2.1 6.2L20.5 10.5l-6.4 2.3L12 19l-2.1-6.2L3.5 10.5l6.4-2.3L12 2Z" />
-            </svg>
-          </span>
           <textarea
             #inputEl
             class="prompt-bar__input"

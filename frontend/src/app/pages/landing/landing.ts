@@ -1,6 +1,6 @@
 import { AfterViewInit, Component, ElementRef, NgZone, OnDestroy, ViewChild, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { ApiService } from '../../core/services/api.service';
 import { SessionService } from '../../core/services/session.service';
 import { SchemaInfo, ConnectResponse } from '../../core/models/api.models';
@@ -11,7 +11,7 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
 @Component({
   selector: 'app-landing',
   standalone: true,
-  imports: [FormsModule, LightfallComponent, TiltedCardComponent],
+  imports: [FormsModule, RouterLink, LightfallComponent, TiltedCardComponent],
   template: `
     <div class="lighter-shell">
       <main class="page-curtain">
@@ -76,9 +76,9 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
               <li>Write-operation previews with estimated row impact before execution</li>
             </ul>
             <div class="product-cta">
-              <button class="btn-glass" (click)="openModal()">
+              <a routerLink="/login" class="btn-glass">
                 Try QuerySmith <span class="arrow">&rarr;</span>
-              </button>
+              </a>
             </div>
           </div>
 
@@ -115,7 +115,7 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
           <div class="reveal-footer__top">
             <div class="reveal-footer__brand-col">
               <div class="reveal-footer__brand">
-                <img src="/logo.svg" alt="" class="reveal-footer__logo" />
+                <img src="/logo.webp" alt="" class="reveal-footer__logo" />
                 <span>Query<span class="accent">Smith</span></span>
               </div>
               <p class="reveal-footer__tagline">
@@ -143,6 +143,7 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
               <div class="reveal-footer__col">
                 <h3>Product</h3>
                 <a href="#product">Overview</a>
+                <a routerLink="/login">Sign in</a>
                 <button type="button" (click)="openModal()">Connect URI</button>
                 <button type="button" (click)="connectSample()" [disabled]="loading()">Sample Database</button>
               </div>
@@ -478,6 +479,7 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
       -webkit-backdrop-filter: blur(12px);
       box-shadow: 0 8px 24px -8px rgba(30, 64, 175, 0.22);
       color: #0f172a;
+      text-decoration: none;
       font-family: 'Inter', sans-serif;
       font-size: 15px;
       font-weight: 600;

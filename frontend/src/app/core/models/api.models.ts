@@ -32,6 +32,7 @@ export interface ConnectResponse {
   databaseName: string;
   indexedTablesCount: number;
   tables: TableSummary[];
+  savedDatabaseId?: string | null;
 }
 
 export interface ChartRecommendation {
@@ -59,4 +60,29 @@ export interface ChatMessage {
   text: string;
   response?: ChatQueryResponse;
   timestamp: Date;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  email: string;
+  isTestUser: boolean;
+  createdAt: string;
+  avatarUrl?: string | null;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: UserProfile;
+}
+
+export interface SavedDatabase {
+  id: string;
+  databaseId: string;
+  databaseName: string;
+  maskedUri: string;
+  selectedSchemas: string[];
+  isSample: boolean;
+  hasCachedEmbeddings: boolean;
+  lastConnectedAt: string;
 }

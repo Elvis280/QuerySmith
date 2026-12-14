@@ -46,25 +46,28 @@ import { Component, Input } from '@angular/core';
       font-size: 0.84rem;
     }
     th, td {
-      padding: 0.6rem 0.85rem;
+      padding: 0.62rem 0.9rem;
       text-align: left;
-      border-bottom: 1px solid #f4f4f5;
+      border-bottom: 1px solid #f1efec;
       white-space: nowrap;
     }
     th {
       position: sticky;
       top: 0;
-      background: #f8fafc;
-      color: #09090b;
+      background: #FFF1EB;
+      color: #17213B;
       font-family: 'Space Grotesk', sans-serif;
       font-weight: 600;
-      border-bottom: 1px solid #e4e4e7;
+      border-bottom: 1px solid #FFE0D2;
     }
     td {
-      color: #3f3f46;
+      color: #17213B;
     }
-    tr:hover td {
-      background: rgba(8, 145, 178, 0.05);
+    tbody tr:nth-child(even) td {
+      background: #FAF9F7;
+    }
+    tbody tr:hover td {
+      background: #FFF1EB;
     }
     .empty {
       padding: 1rem;

@@ -68,6 +68,7 @@ builder.Services.AddHttpClient<IEmbeddingService, GeminiEmbeddingService>();
 builder.Services.AddHttpClient<ILlmQueryService, LlmQueryService>();
 
 builder.Services.AddSingleton<SessionStoreService>();
+builder.Services.AddSingleton<UserStoreService>();
 builder.Services.AddSingleton<IVectorSchemaService, PgVectorSchemaService>();
 builder.Services.AddHostedService<PgVectorCleanupHostedService>();
 builder.Services.AddScoped<PostgresSchemaService>();
