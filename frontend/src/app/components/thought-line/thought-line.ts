@@ -2,11 +2,9 @@ import {
   AfterViewInit,
   Component,
   ElementRef,
-  EventEmitter,
   Input,
   OnChanges,
   OnDestroy,
-  Output,
   SimpleChanges,
   ViewChild,
   computed,
@@ -33,7 +31,7 @@ function spoken(ds: number): string {
   template: `
     <div
       class="thought-line"
-      [attr.data-working]="isWorking() ? '' : null"
+      [attr.data-working]="working ? '' : null"
       [attr.data-open]="open() && steps.length > 0 ? '' : null"
       [style.--tl-font.px]="fontSize"
       [style.--tl-color]="color"
@@ -66,16 +64,16 @@ function spoken(ds: number): string {
           }
 
           <span #stackEl class="thought-line__label" aria-hidden="true">
-            <span #workEl class="thought-line__text" [attr.data-active]="isWorking() ? '' : null">
+            <span #workEl class="thought-line__text" [attr.data-active]="working ? '' : null">
               <span class="thought-line__breath" [attr.data-shimmer]="useShimmer() ? '' : null">{{ label }}</span>
             </span>
-            <span #doneEl class="thought-line__text thought-line__text--done" [attr.data-active]="isWorking() ? null : ''">
+            <span #doneEl class="thought-line__text thought-line__text--done" [attr.data-active]="working ? null : ''">
               {{ resolvedDoneLabel() }}
             </span>
           </span>
 
           @if (showTimer) {
-            <span #timerEl class="thought-line__timer" [attr.data-done]="isWorking() ? null : ''" aria-hidden="true">
+            <span #timerEl class="thought-line__timer" [attr.data-done]="working ? null : ''" aria-hidden="true">
               {{ timerText() }}
             </span>
           }
@@ -103,16 +101,16 @@ function spoken(ds: number): string {
           }
 
           <span #stackEl class="thought-line__label" aria-hidden="true">
-            <span #workEl class="thought-line__text" [attr.data-active]="isWorking() ? '' : null">
+            <span #workEl class="thought-line__text" [attr.data-active]="working ? '' : null">
               <span class="thought-line__breath" [attr.data-shimmer]="useShimmer() ? '' : null">{{ label }}</span>
             </span>
-            <span #doneEl class="thought-line__text thought-line__text--done" [attr.data-active]="isWorking() ? null : ''">
+            <span #doneEl class="thought-line__text thought-line__text--done" [attr.data-active]="working ? null : ''">
               {{ resolvedDoneLabel() }}
             </span>
           </span>
 
           @if (showTimer) {
-            <span #timerEl class="thought-line__timer" [attr.data-done]="isWorking() ? null : ''" aria-hidden="true">
+            <span #timerEl class="thought-line__timer" [attr.data-done]="working ? null : ''" aria-hidden="true">
               {{ timerText() }}
             </span>
           }
@@ -126,9 +124,9 @@ function spoken(ds: number): string {
           <div class="thought-line__fold">
             <div class="thought-line__steps">
               @for (text of steps; track i + '-' + text; let i = $index) {
-                <div class="thought-line__step" [attr.data-done]="!isWorking() || i < steps.length - 1 ? '' : null">
+                <div class="thought-line__step" [attr.data-done]="!working || i < steps.length - 1 ? '' : null">
                   <span class="thought-line__mark" aria-hidden="true">
-                    @if (!isWorking() || i < steps.length - 1) {
+                    @if (!working || i < steps.length - 1) {
                       <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                         <polyline points="20 6 9 17 4 12" />
                       </svg>
@@ -446,11 +444,8 @@ export class ThoughtLineComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() settleDuration = 350;
   @Input() settleBlur = 2;
   @Input() working = true;
-  @Input() settleAfter = 0;
   @Input() elapsed?: number;
   @Input() showTimer = true;
-
-  @Output() settled = new EventEmitter<number>();
 
   @ViewChild('stackEl') stackEl?: ElementRef<HTMLSpanElement>;
   @ViewChild('workEl') workEl?: ElementRef<HTMLSpanElement>;
@@ -460,7 +455,6 @@ export class ThoughtLineComponent implements AfterViewInit, OnChanges, OnDestroy
   private readonly reducedMotion =
     typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 
-  readonly autoSettled = signal(false);
   readonly open = signal(true);
   readonly deciseconds = signal(0);
 
@@ -468,7 +462,6 @@ export class ThoughtLineComponent implements AfterViewInit, OnChanges, OnDestroy
   private resizeObserver?: ResizeObserver;
   private prevWorkingState = true;
 
-  readonly isWorking = computed(() => this.working && !this.autoSettled());
   readonly canToggle = computed(() => this.steps.length > 0 && this.collapsible);
   readonly useShimmer = computed(() => this.shimmer && !this.reducedMotion);
   readonly effectivePeriod = computed(() => (this.reducedMotion ? this.breathPeriod * 1.5 : this.breathPeriod));
@@ -479,7 +472,7 @@ export class ThoughtLineComponent implements AfterViewInit, OnChanges, OnDestroy
   readonly resolvedDoneLabel = computed(() => this.doneLabel || (this.showTimer ? 'Thought for' : 'Done thinking'));
   readonly timerText = computed(() => fmt(this.deciseconds()));
   readonly announceText = computed(() => {
-    if (this.isWorking()) return this.label;
+    if (this.working) return this.label;
     return this.showTimer ? `${this.resolvedDoneLabel()} ${spoken(this.deciseconds())}` : this.resolvedDoneLabel();
   });
 
@@ -491,18 +484,15 @@ export class ThoughtLineComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['working'] && this.working) {
-      this.autoSettled.set(false);
-    }
     if (changes['working'] || changes['collapseOnSettle']) {
       this.syncOpenState();
     }
-    if (changes['working'] || changes['elapsed'] || changes['settleAfter']) {
+    if (changes['working'] || changes['elapsed']) {
       this.syncClock();
     }
     if (changes['working'] || changes['label'] || changes['doneLabel'] || changes['fontSize'] || changes['showTimer']) {
-      const glide = this.prevWorkingState !== this.isWorking();
-      this.prevWorkingState = this.isWorking();
+      const glide = this.prevWorkingState !== this.working;
+      this.prevWorkingState = this.working;
       queueMicrotask(() => this.placeTimer(glide));
     }
   }
@@ -519,7 +509,7 @@ export class ThoughtLineComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   private syncOpenState(): void {
-    if (this.isWorking()) {
+    if (this.working) {
       this.open.set(true);
     } else if (this.collapseOnSettle) {
       this.open.set(false);
@@ -534,21 +524,14 @@ export class ThoughtLineComponent implements AfterViewInit, OnChanges, OnDestroy
       return;
     }
 
-    if (!this.isWorking()) {
+    if (!this.working) {
       return;
     }
 
     const startedAt = performance.now();
     this.deciseconds.set(0);
     this.timerId = setInterval(() => {
-      const ds = Math.floor((performance.now() - startedAt) / 100);
-      this.deciseconds.set(ds);
-      if (this.settleAfter > 0 && ds >= Math.round(this.settleAfter * 10)) {
-        this.autoSettled.set(true);
-        this.stopClock();
-        this.syncOpenState();
-        this.settled.emit(ds / 10);
-      }
+      this.deciseconds.set(Math.floor((performance.now() - startedAt) / 100));
     }, 100);
   }
 
@@ -569,7 +552,7 @@ export class ThoughtLineComponent implements AfterViewInit, OnChanges, OnDestroy
   private placeTimer(glide: boolean): void {
     const t = this.timerEl?.nativeElement;
     const stack = this.stackEl?.nativeElement;
-    const active = this.isWorking() ? this.workEl?.nativeElement : this.doneEl?.nativeElement;
+    const active = this.working ? this.workEl?.nativeElement : this.doneEl?.nativeElement;
     if (!t || !stack || !active) return;
 
     const shift = active.offsetWidth - stack.offsetWidth;

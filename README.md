@@ -19,8 +19,9 @@ Natural-language PostgreSQL intelligence. Connect any PostgreSQL database (or tr
   - URI validation and optional private-network SSRF protection (`UriSafetyValidator`).
   - Single-statement enforcement and write-keyword detection (`SqlExecutionService`).
   - Read queries run inside `READ ONLY` transactions; write queries (`INSERT`, `UPDATE`, `DELETE`, DDL) are blocked with an estimated row-impact warning card so you can review and run them manually.
-- **Interactive Chat Workspace:** `@table` and `/command` autocomplete, thinking trace, formatted SQL blocks with one-click copy, sortable/clean result tables, and automatic Chart.js visualizations.
-- **Persistent Sample DB Embeddings:** Sample database schema embeddings are cached permanently in `pgvector` to avoid redundant embedding calls, while user session embeddings are cleaned up on disconnect or TTL expiration.
+- **Accounts & Saved Workspaces:** Register/sign in (or continue as the built-in Test User) to store encrypted PostgreSQL URIs and reuse cached `pgvector` schema embeddings across sessions, plus edit your profile name and avatar.
+- **Interactive Chat Workspace:** `@table` and `/command` autocomplete, thinking trace, formatted SQL blocks with one-click copy, CSV export, Chart.js visualizations, and per-database query history.
+- **Persistent Embeddings:** Sample and saved database schema embeddings are cached in `pgvector` to avoid redundant embedding calls, while temporary session embeddings are cleaned up on disconnect or TTL expiration.
 
 ## Project Structure
 
@@ -29,16 +30,16 @@ QuerySmith/
 ├── backend/
 │   └── QuerySmith.Api/
 │       ├── Configuration/      # Strongly typed options (QuerySmithOptions)
-│       ├── Controllers/        # ConnectionController, ChatController
+│       ├── Controllers/        # AuthController, ConnectionController, ChatController
 │       ├── Models/             # Request/response DTOs
 │       ├── Security/           # UriSafetyValidator
 │       └── Services/           # Schema extraction, pgvector, Gemini embeddings, Groq LLM, SQL execution
 ├── frontend/
-│   ├── public/                 # Static assets (logo.svg, pg.png, preview image)
+│   ├── public/                 # Static WebP assets (logo.webp, pg.webp, login-bg.webp, image.webp)
 │   └── src/app/
 │       ├── components/         # Lightfall, TiltedCard, PromptBar, ThoughtLine, ResultTable, ResultChart, WriteWarningCard
-│       ├── core/               # ApiService, SessionService, models, MarkdownPipe
-│       └── pages/              # LandingComponent, ChatComponent
+│       ├── core/               # ApiService, AuthService, SessionService, models, MarkdownPipe
+│       └── pages/              # LandingComponent, LoginComponent, ChatComponent (chat/components/*)
 └── .env.example                # Environment variable template
 ```
 
@@ -95,9 +96,17 @@ npm run build -- --configuration production
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Create a new user account |
+| `POST` | `/api/auth/login` | Sign in with email and password |
+| `POST` | `/api/auth/test-user` | Sign in as the built-in Test User |
+| `GET` | `/api/auth/me` | Fetch the current authenticated user profile |
+| `PUT` | `/api/auth/profile` | Update display name and avatar |
 | `POST` | `/api/connections/discover-schemas` | Validate URI and list available schemas |
 | `POST` | `/api/connections/connect` | Index selected schemas into `pgvector` and create a session |
 | `POST` | `/api/connections/connect-sample` | Connect to the configured sample database |
-| `DELETE` | `/api/connections/{sessionId}` | Disconnect session and delete session embeddings |
+| `GET` | `/api/connections/saved` | List saved database connections for the current user |
+| `POST` | `/api/connections/saved/{savedId}/connect` | Reconnect to a saved database using cached embeddings |
+| `DELETE` | `/api/connections/saved/{savedId}` | Delete a saved database and its embeddings |
+| `DELETE` | `/api/connections/{sessionId}` | Disconnect session and delete temporary session embeddings |
 | `POST` | `/api/connections/{sessionId}/disconnect` | Beacon-friendly disconnect endpoint |
 | `POST` | `/api/chat/query` | Retrieve relevant schemas, generate SQL, and execute read-only queries |

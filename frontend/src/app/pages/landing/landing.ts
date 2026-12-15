@@ -1,17 +1,12 @@
-import { AfterViewInit, Component, ElementRef, NgZone, OnDestroy, ViewChild, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
-import { ApiService } from '../../core/services/api.service';
-import { SessionService } from '../../core/services/session.service';
-import { SchemaInfo, ConnectResponse } from '../../core/models/api.models';
-import { Observable } from 'rxjs';
+import { AfterViewInit, Component, ElementRef, NgZone, OnDestroy, ViewChild, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { LightfallComponent } from '../../components/lightfall/lightfall';
 import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
 
 @Component({
   selector: 'app-landing',
   standalone: true,
-  imports: [FormsModule, RouterLink, LightfallComponent, TiltedCardComponent],
+  imports: [RouterLink, LightfallComponent, TiltedCardComponent],
   template: `
     <div class="lighter-shell">
       <main class="page-curtain">
@@ -144,8 +139,6 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
                 <h3>Product</h3>
                 <a href="#product">Overview</a>
                 <a routerLink="/login">Sign in</a>
-                <button type="button" (click)="openModal()">Connect URI</button>
-                <button type="button" (click)="connectSample()" [disabled]="loading()">Sample Database</button>
               </div>
               <div class="reveal-footer__col">
                 <h3>Stack</h3>
@@ -162,147 +155,6 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
           </div>
         </div>
       </footer>
-
-      @if (showModal()) {
-        <div class="modal-backdrop" (click)="closeModal()">
-          <div class="modal modal-expand" (click)="$event.stopPropagation()">
-            <svg class="modal-waves" viewBox="0 0 560 160" preserveAspectRatio="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="modalWaveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stop-color="#2559ed" stop-opacity="0.16" />
-                  <stop offset="100%" stop-color="#0891b2" stop-opacity="0.12" />
-                </linearGradient>
-              </defs>
-              <path d="M0,92 C110,136 220,42 350,86 C450,120 510,64 560,78 L560,0 L0,0 Z" fill="url(#modalWaveGrad)" />
-              <path d="M0,114 C130,68 250,148 390,94 C470,64 520,104 560,96" fill="none" stroke="rgba(37, 89, 237, 0.18)" stroke-width="1.5" />
-              <path d="M0,132 C160,92 280,156 420,112 C490,90 530,118 560,112" fill="none" stroke="rgba(8, 145, 178, 0.14)" stroke-width="1.2" />
-            </svg>
-
-            <div class="modal-inner">
-              <div class="modal-top">
-              <div class="modal-steps">
-                <span class="modal-step" [class.active]="step() === 'uri'" [class.done]="step() === 'schemas'">
-                  <span class="step-dot">1</span> Connection
-                </span>
-                <span class="step-sep"></span>
-                <span class="modal-step" [class.active]="step() === 'schemas'">
-                  <span class="step-dot">2</span> Schemas
-                </span>
-              </div>
-              <button class="close-btn" (click)="closeModal()" aria-label="Close modal">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M18 6 6 18M6 6l12 12"/>
-                </svg>
-              </button>
-            </div>
-
-            <div class="modal-header">
-              <div class="modal-icon" aria-hidden="true">
-                <img src="/pg.webp" alt="PostgreSQL" class="pg-logo" />
-              </div>
-              <div>
-                <h2>{{ step() === 'uri' ? 'Connect PostgreSQL Database' : 'Select Schemas to Index' }}</h2>
-                <p class="modal-subtitle">
-                  {{ step() === 'uri'
-                    ? 'Credentials stay encrypted in session memory and are cleared on exit.'
-                    : 'Choose which schemas from ' + discoveredDbName() + ' to index into pgvector.' }}
-                </p>
-              </div>
-            </div>
-
-            @if (step() === 'uri') {
-              <div class="step-reveal">
-                <div class="field-head">
-                  <label for="dbUri">Connection URI</label>
-                  <button type="button" class="chip-btn" (click)="connectSample()" [disabled]="loading()">
-                    Use sample DB
-                  </button>
-                </div>
-
-                <div class="uri-input-wrap">
-                  <input
-                    id="dbUri"
-                    [type]="showUri() ? 'text' : 'password'"
-                    [(ngModel)]="databaseUri"
-                    placeholder="postgresql://user:password@host:5432/database?sslmode=require"
-                    [disabled]="loading()"
-                    (keyup.enter)="discover()"
-                  />
-                  <button
-                    type="button"
-                    class="toggle-vis-btn"
-                    (click)="showUri.set(!showUri())"
-                    [attr.aria-label]="showUri() ? 'Hide URI' : 'Show URI'"
-                  >
-                    {{ showUri() ? 'Hide' : 'Show' }}
-                  </button>
-                </div>
-
-                <div class="uri-hints">
-                  <span>Supports Neon, Supabase, RDS, and local Postgres (<code>?sslmode=require</code>)</span>
-                </div>
-
-                @if (error()) {
-                  <div class="error-banner">{{ error() }}</div>
-                }
-
-                <div class="modal-footer">
-                  <button class="btn-outline-sm" (click)="closeModal()" [disabled]="loading()">Cancel</button>
-                  <button class="btn-pop" (click)="discover()" [disabled]="loading() || !databaseUri.trim()">
-                    {{ loading() ? 'Discovering Schemas...' : 'Discover Schemas' }}
-                  </button>
-                </div>
-              </div>
-            } @else {
-              <div class="step-reveal">
-                <div class="schema-actions">
-                  <div class="schema-toggles">
-                    <button type="button" class="chip-btn" (click)="selectDefaultSchemas()" [disabled]="loading()">
-                      User Schemas Only
-                    </button>
-                    <button type="button" class="chip-btn" (click)="selectAllSchemas()" [disabled]="loading()">
-                      Select All
-                    </button>
-                  </div>
-                  <span class="selected-count">{{ selectedSchemas().size }} / {{ discoveredSchemas().length }} selected</span>
-                </div>
-
-                <div class="schema-list">
-                  @for (schema of discoveredSchemas(); track schema.name) {
-                    <label class="schema-row" [class.restricted]="schema.isSystemOrPlatform">
-                      <input
-                        type="checkbox"
-                        [checked]="selectedSchemas().has(schema.name)"
-                        [disabled]="loading()"
-                        (change)="toggleSchema(schema.name)"
-                      />
-                      <span class="schema-name">{{ schema.name }}</span>
-                      <span class="table-count">{{ schema.tableCount }} table(s)</span>
-                      @if (schema.isSystemOrPlatform) {
-                        <span class="sys-badge" [title]="schema.categoryReason ?? ''">
-                          {{ schema.categoryReason === 'PostgreSQL system schema' ? 'System' : 'Platform' }}
-                        </span>
-                      }
-                    </label>
-                  }
-                </div>
-
-                @if (error()) {
-                  <div class="error-banner">{{ error() }}</div>
-                }
-
-                <div class="modal-footer">
-                  <button class="btn-outline-sm" (click)="backToUri()" [disabled]="loading()">Back</button>
-                  <button class="btn-pop" (click)="connect()" [disabled]="loading() || selectedSchemas().size === 0">
-                    {{ loading() ? 'Indexing Schemas...' : 'Index & Open Chat' }}
-                  </button>
-                </div>
-              </div>
-            }
-            </div>
-          </div>
-        </div>
-      }
     </div>
   `,
   styles: [`
@@ -776,150 +628,6 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
       100% { opacity: 1; transform: scale(1) translateY(0); }
     }
 
-    /* Modal */
-    .modal-backdrop {
-      position: fixed; inset: 0;
-      background: radial-gradient(circle at 50% 42%, rgba(37, 89, 237, 0.18), rgba(9, 9, 11, 0.62));
-      backdrop-filter: blur(10px);
-      display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50;
-    }
-    .modal {
-      position: relative;
-      overflow: hidden;
-      background: #ffffff;
-      color: #09090b; border: 1px solid rgba(37, 89, 237, 0.18); border-radius: 24px;
-      max-width: 560px; width: 100%; padding: 26px 28px;
-      box-shadow: 0 32px 80px -12px rgba(9, 9, 11, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.8) inset;
-    }
-    .modal-waves {
-      position: absolute;
-      top: 0; left: 0; width: 100%; height: 155px;
-      pointer-events: none;
-      z-index: 0;
-    }
-    .modal-inner {
-      position: relative;
-      z-index: 1;
-    }
-    .btn-pop {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 11px 22px;
-      border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      background: linear-gradient(135deg, #2559ed 0%, #0891b2 100%);
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      box-shadow: 0 10px 24px -6px rgba(37, 89, 237, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-      transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
-    }
-    .btn-pop:hover:not(:disabled) {
-      transform: translateY(-2px) scale(1.015);
-      filter: brightness(1.06);
-      box-shadow: 0 14px 30px -6px rgba(37, 89, 237, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.5);
-    }
-    .btn-pop:active:not(:disabled) { transform: scale(0.98); }
-    .btn-pop:disabled { opacity: 0.55; cursor: not-allowed; }
-    .modal-expand { animation: modalExpandIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both; }
-    .step-reveal { animation: stepExpand 0.25s cubic-bezier(0.16, 1, 0.3, 1) both; }
-    .modal-top {
-      display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px;
-    }
-    .modal-steps { display: flex; align-items: center; gap: 10px; }
-    .modal-step {
-      display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #a1a1aa;
-    }
-    .modal-step.active { color: #09090b; }
-    .modal-step.done { color: #0891b2; }
-    .step-dot {
-      width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-      font-size: 11px; background: #f4f4f5; color: #71717a; border: 1px solid #e4e4e7;
-    }
-    .modal-step.active .step-dot { background: #09090b; color: #ffffff; border-color: #09090b; }
-    .modal-step.done .step-dot { background: #ecfeff; color: #0891b2; border-color: #a5f3fc; }
-    .step-sep { width: 20px; height: 1px; background: #e4e4e7; }
-    .close-btn {
-      width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 1px solid #cbd5e1;
-      background: #ffffff; color: #0f172a;
-      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
-      box-shadow: 0 2px 8px rgba(9, 9, 11, 0.08);
-      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
-    }
-    .close-btn svg { display: block; flex-shrink: 0; }
-    .close-btn:hover {
-      background: #eff6ff; border-color: #93c5fd; color: #2559ed;
-      transform: scale(1.06);
-    }
-    .modal-header { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 20px; }
-    .modal-icon {
-      width: 58px; height: 58px; border-radius: 14px; flex-shrink: 0;
-      background: #ffffff; border: 1px solid #dbeafe; padding: 6px; box-sizing: border-box;
-      display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 4px 12px rgba(37, 89, 237, 0.1);
-    }
-    .pg-logo {
-      width: 100%; height: 100%; object-fit: contain; display: block;
-    }
-    .modal-header h2 {
-      font-family: 'Space Grotesk', sans-serif; margin: 0 0 4px; font-size: 20px; font-weight: 700; letter-spacing: -0.02em;
-    }
-    .modal-subtitle { margin: 0; color: #52525c; font-size: 13.5px; line-height: 1.45; }
-    .field-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    label { display: block; font-size: 13px; color: #27272a; font-weight: 600; margin: 0; }
-    .chip-btn {
-      background: #f4f4f5; border: 1px solid #e4e4e7; color: #3f3f46;
-      font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: pointer;
-    }
-    .chip-btn:hover:not(:disabled) { background: #eff6ff; border-color: #bfdbfe; color: #2559ed; }
-    .uri-input-wrap {
-      display: flex; align-items: center; gap: 8px; background: #fafafa;
-      border: 1px solid #d4d4d8; border-radius: 12px; padding: 4px 6px 4px 14px;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-    .uri-input-wrap:focus-within {
-      border-color: #2559ed; box-shadow: 0 0 0 3px rgba(37, 89, 237, 0.12); background: #ffffff;
-    }
-    .uri-input-wrap input {
-      flex: 1; min-width: 0; border: none; background: transparent; color: #09090b;
-      padding: 8px 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px;
-    }
-    .uri-input-wrap input:focus { outline: none; }
-    .toggle-vis-btn {
-      background: #ffffff; border: 1px solid #e4e4e7; color: #52525c;
-      font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer;
-    }
-    .toggle-vis-btn:hover { color: #09090b; border-color: #d4d4d8; }
-    .uri-hints { margin-top: 8px; font-size: 12px; color: #71717a; }
-    .uri-hints code { background: #f4f4f5; padding: 1px 5px; border-radius: 4px; color: #3f3f46; }
-    .schema-actions { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; flex-wrap: wrap; }
-    .schema-toggles { display: flex; gap: 6px; }
-    .selected-count { font-size: 12.5px; font-weight: 600; color: #52525c; }
-    .schema-list {
-      max-height: 240px; overflow-y: auto; border: 1px solid #e4e4e7; border-radius: 14px;
-      background: #fafafa; padding: 6px; display: flex; flex-direction: column; gap: 4px;
-    }
-    .schema-row {
-      display: flex; align-items: center; gap: 10px; padding: 9px 12px;
-      border-radius: 10px; cursor: pointer; margin: 0; font-weight: 500;
-    }
-    .schema-row input[type="checkbox"] { accent-color: #2559ed; width: 15px; height: 15px; cursor: pointer; }
-    .schema-row:hover { background: #eff6ff; }
-    .schema-row.restricted { opacity: 0.72; }
-    .schema-name { flex: 1; color: #09090b; font-size: 14px; }
-    .table-count { color: #71717b; font-size: 12px; }
-    .sys-badge {
-      font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #e4e4e7; color: #52525c;
-    }
-    .error-banner {
-      margin-top: 12px; background: #fef2f2; border: 1px solid #fecaca;
-      color: #b91c1c; padding: 10px 14px; border-radius: 12px; font-size: 13px;
-    }
-    .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
-
     @media (max-width: 640px) {
       .page-curtain { border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
       .reveal-footer { padding: 48px 0 28px; }
@@ -931,9 +639,6 @@ import { TiltedCardComponent } from '../../components/tilted-card/tilted-card';
 export class LandingComponent implements AfterViewInit, OnDestroy {
   @ViewChild('heroBand') heroBandRef?: ElementRef<HTMLElement>;
 
-  private readonly api = inject(ApiService);
-  private readonly session = inject(SessionService);
-  private readonly router = inject(Router);
   private readonly zone = inject(NgZone);
 
   private scrollRaf = 0;
@@ -961,112 +666,5 @@ export class LandingComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     cancelAnimationFrame(this.scrollRaf);
     window.removeEventListener('scroll', this.onScroll);
-  }
-
-  readonly showModal = signal(false);
-  readonly showUri = signal(true);
-  readonly step = signal<'uri' | 'schemas'>('uri');
-  readonly loading = signal(false);
-  readonly error = signal<string | null>(null);
-  readonly discoveredDbName = signal('');
-  readonly discoveredSchemas = signal<SchemaInfo[]>([]);
-  readonly selectedSchemas = signal<Set<string>>(new Set());
-
-  databaseUri = '';
-
-  openModal(): void {
-    this.error.set(null);
-    this.step.set('uri');
-    this.showModal.set(true);
-  }
-
-  closeModal(): void {
-    if (!this.loading()) {
-      this.showModal.set(false);
-    }
-  }
-
-  backToUri(): void {
-    if (!this.loading()) {
-      this.error.set(null);
-      this.step.set('uri');
-    }
-  }
-
-  connectSample(): void {
-    if (this.loading()) return;
-    this.subscribeConnect(this.api.connectSampleDatabase(), 'Failed to connect to sample database.');
-  }
-
-  discover(): void {
-    if (!this.databaseUri.trim() || this.loading()) return;
-
-    this.loading.set(true);
-    this.error.set(null);
-
-    this.api.discoverSchemas(this.databaseUri.trim()).subscribe({
-      next: (res) => {
-        this.discoveredDbName.set(res.databaseName);
-        this.discoveredSchemas.set(res.schemas);
-        this.selectDefaultSchemas();
-        this.loading.set(false);
-        this.step.set('schemas');
-      },
-      error: (err) => {
-        this.loading.set(false);
-        this.error.set(err?.error?.error ?? 'Failed to discover schemas. Check your URI and backend services.');
-      }
-    });
-  }
-
-  selectDefaultSchemas(): void {
-    const defaults = new Set(
-      this.discoveredSchemas()
-        .filter((s) => s.selectedByDefault)
-        .map((s) => s.name)
-    );
-    this.selectedSchemas.set(defaults);
-  }
-
-  selectAllSchemas(): void {
-    this.selectedSchemas.set(new Set(this.discoveredSchemas().map((s) => s.name)));
-  }
-
-  toggleSchema(name: string): void {
-    this.selectedSchemas.update((curr) => {
-      const next = new Set(curr);
-      if (next.has(name)) {
-        next.delete(name);
-      } else {
-        next.add(name);
-      }
-      return next;
-    });
-  }
-
-  connect(): void {
-    if (!this.databaseUri.trim() || this.selectedSchemas().size === 0 || this.loading()) return;
-    this.subscribeConnect(
-      this.api.connectDatabase(this.databaseUri.trim(), Array.from(this.selectedSchemas())),
-      'Failed to connect to database. Check your URI and backend services.'
-    );
-  }
-
-  private subscribeConnect(request$: Observable<ConnectResponse>, fallbackError: string): void {
-    this.loading.set(true);
-    this.error.set(null);
-
-    request$.subscribe({
-      next: (res) => {
-        this.session.setSession(res);
-        this.loading.set(false);
-        this.showModal.set(false);
-        this.router.navigate(['/chat']);
-      },
-      error: (err) => {
-        this.loading.set(false);
-        this.error.set(err?.error?.error ?? fallbackError);
-      }
-    });
   }
 }

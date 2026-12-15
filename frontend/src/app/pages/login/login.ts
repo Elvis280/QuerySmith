@@ -187,7 +187,7 @@ import { AuthService } from '../../core/services/auth.service';
         </main>
 
         <!-- Welcome Panel (Right on Login, Left on Sign Up) -->
-        <aside class="auth-welcome-panel" aria-hidden="true"></aside>
+        <aside class="auth-welcome-panel"></aside>
       </div>
     </div>
   `,
@@ -259,13 +259,6 @@ import { AuthService } from '../../core/services/auth.service';
     .auth-card-shell.is-signup .auth-diagonal-panel {
       transform: translate(-50%, -50%) rotate(168deg);
     }
-    .auth-diagonal-ascii-canvas {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
 
     /* Expanding Logo Reveal Overlay for Chat Page */
     .auth-logo-reveal {
@@ -312,12 +305,6 @@ import { AuthService } from '../../core/services/auth.service';
         opacity: 1;
         transform: scale(1.06);
       }
-    }
-
-    .auth-card-shell.is-expanding .auth-form-panel__inner,
-    .auth-card-shell.is-expanding .auth-welcome-panel__inner {
-      opacity: 0;
-      transition: opacity 0.18s ease;
     }
 
     /* Form Panel (Left on Login, Right on Sign Up) */
