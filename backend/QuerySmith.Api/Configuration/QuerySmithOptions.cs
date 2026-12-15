@@ -42,7 +42,7 @@ public sealed class LlmOptions
 
 public sealed class SecurityOptions
 {
-    public bool AllowPrivateNetworkConnections { get; set; } = true;
+    public bool AllowPrivateNetworkConnections { get; set; } = false;
     public int MaxReadRows { get; set; } = 100;
     public int CommandTimeoutSeconds { get; set; } = 25;
     public int SessionTimeoutMinutes { get; set; } = 60;

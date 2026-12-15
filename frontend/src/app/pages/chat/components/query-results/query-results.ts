@@ -79,7 +79,7 @@ export class QueryResultsComponent {
   readonly rows = input<Record<string, unknown>[]>([]);
   readonly truncated = input<boolean>(false);
   readonly chart = input<ChartRecommendation | null>(null);
-  readonly viewMode = input<'table' | 'chart' | 'sql'>('table');
+  readonly viewMode = input<'table' | 'chart'>('table');
   readonly allowChartToggle = input<boolean>(true);
 
   readonly viewModeChange = output<'table' | 'chart'>();

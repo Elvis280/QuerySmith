@@ -54,6 +54,9 @@ public sealed partial class SqlExecutionService
         if (isWrite)
         {
             var estimatedRows = await EstimateWriteImpactAsync(connectionString, sql, cancellationToken);
+            var impactText = estimatedRows.HasValue
+                ? $"is estimated to affect {estimatedRows.Value} row(s)"
+                : "could not have its row impact estimated";
             return new ChatQueryResponse(
                 IsWrite: true,
                 Sql: sql,
@@ -63,7 +66,7 @@ public sealed partial class SqlExecutionService
                 Truncated: false,
                 Chart: null,
                 EstimatedRowsAffected: estimatedRows,
-                Warning: $"This query is a write operation and is estimated to affect {estimatedRows} row(s). For safety, QuerySmith does not execute write queries automatically—please review and run it in your database client."
+                Warning: $"This query is a write operation and {impactText}. For safety, QuerySmith does not execute write queries automatically—please review and run it in your database client."
             );
         }
 
@@ -162,7 +165,7 @@ public sealed partial class SqlExecutionService
         return (columns, rows, truncated);
     }
 
-    private static async Task<long> EstimateWriteImpactAsync(
+    private static async Task<long?> EstimateWriteImpactAsync(
         string connectionString,
         string sql,
         CancellationToken cancellationToken)
@@ -179,7 +182,7 @@ public sealed partial class SqlExecutionService
             await tx.RollbackAsync(cancellationToken);
 
             if (string.IsNullOrWhiteSpace(jsonResult))
-                return 0;
+                return null;
 
             using var doc = JsonDocument.Parse(jsonResult);
             var plan = doc.RootElement[0].GetProperty("Plan");
@@ -209,10 +212,10 @@ public sealed partial class SqlExecutionService
         }
         catch
         {
-            // DDL statements (ALTER/DROP/CREATE) don't support EXPLAIN; return 0 safely
+            // DDL statements (ALTER/DROP/CREATE) or failed EXPLAIN plans have no row estimate
         }
 
-        return 0;
+        return null;
     }
 
     private static (string XKey, string YKey) InferChartAxes(

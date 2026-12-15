@@ -94,8 +94,15 @@
     } @else if (activeTab() === 'history') {
       <div class="panel-area">
         <div class="panel-header">
-          <h2>Database <span>history</span></h2>
-          <p>Saved questions and results for {{ session.databaseName() || 'this database' }}. Click an item to view its response.</p>
+          <div class="saved-head">
+            <div>
+              <h2>Database <span>history</span></h2>
+              <p>Stored locally in this browser (up to 30 entries) and cleared on sign out.</p>
+            </div>
+            @if (dbHistory().length > 0) {
+              <button type="button" class="p-btn-danger" (click)="clearDbHistory()">Clear History</button>
+            }
+          </div>
         </div>
         @if (dbHistory().length === 0) {
           <div class="empty-history">No queries run yet for this database.</div>
@@ -277,7 +284,6 @@
                 <div class="bubble thinking">
                   <app-thought-line
                     [working]="true"
-                    [steps]="activeThoughtSteps()"
                     label="Thinking…"
                     doneLabel="Thought for"
                     color="#0f172a"

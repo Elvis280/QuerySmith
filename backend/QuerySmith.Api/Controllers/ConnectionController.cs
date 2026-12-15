@@ -244,7 +244,7 @@ public sealed class ConnectionController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "{FailureMessage}.", failureMessage);
-            return StatusCode(500, new { error = $"{failureMessage}: {ex.Message}" });
+            return StatusCode(500, new { error = $"{failureMessage}. Please try again later." });
         }
     }
 

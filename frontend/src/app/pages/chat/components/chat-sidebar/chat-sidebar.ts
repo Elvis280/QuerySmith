@@ -161,7 +161,7 @@ import { UserProfile } from '../../../../core/models/api.models';
           </nav>
 
           @if (sessionId()) {
-            <div class="db-card" (click)="openProfileClick()" role="button" tabindex="0">
+            <button type="button" class="db-card" (click)="openProfileClick()">
               <img src="/pg.webp" alt="" class="db-logo" />
               <div class="db-meta">
                 <span class="db-name">{{ databaseName() || 'PostgreSQL' }}</span>
@@ -170,15 +170,15 @@ import { UserProfile } from '../../../../core/models/api.models';
                   Connected
                 </span>
               </div>
-            </div>
+            </button>
           } @else {
-            <div class="db-card" (click)="openProfileClick()" role="button" tabindex="0">
+            <button type="button" class="db-card" (click)="openProfileClick()">
               <img src="/pg.webp" alt="" class="db-logo" />
               <div class="db-meta">
                 <span class="db-name">No database</span>
                 <span class="db-status">Select in Profile</span>
               </div>
-            </div>
+            </button>
           }
         </div>
 

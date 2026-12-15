@@ -44,7 +44,7 @@ public sealed class AuthController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Registration failed.");
-            return StatusCode(500, new { error = $"Registration failed: {ex.Message}" });
+            return StatusCode(500, new { error = "Registration failed. Please try again later." });
         }
     }
 
@@ -70,7 +70,7 @@ public sealed class AuthController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Login failed.");
-            return StatusCode(500, new { error = $"Login failed: {ex.Message}" });
+            return StatusCode(500, new { error = "Login failed. Please try again later." });
         }
     }
 
@@ -86,7 +86,7 @@ public sealed class AuthController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Test user login failed.");
-            return StatusCode(500, new { error = $"Test user login failed: {ex.Message}" });
+            return StatusCode(500, new { error = "Test user login failed. Please try again later." });
         }
     }
 
@@ -126,7 +126,7 @@ public sealed class AuthController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Profile update failed.");
-            return StatusCode(500, new { error = $"Profile update failed: {ex.Message}" });
+            return StatusCode(500, new { error = "Profile update failed. Please try again later." });
         }
     }
 

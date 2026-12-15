@@ -78,7 +78,9 @@ public static class UriSafetyValidator
 
         if (!allowPrivateNetworks)
         {
-            ValidatePublicHost(builder.Host!);
+            // Pin the validated IP directly on Host so Npgsql connects to the exact checked
+            // address and cannot be tricked by DNS rebinding at connection time.
+            builder.Host = ValidateAndResolvePublicHost(builder.Host!).ToString();
         }
 
         // Prevent arbitrary user URIs from exhausting server connection pools
@@ -92,42 +94,77 @@ public static class UriSafetyValidator
         return builder;
     }
 
-    private static void ValidatePublicHost(string host)
+    private static IPAddress ValidateAndResolvePublicHost(string host)
     {
-        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        var normalized = host.Trim().TrimEnd('.');
+        if (string.IsNullOrEmpty(normalized) ||
+            normalized.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            normalized.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+            normalized.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            normalized.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("Connections to localhost are disabled in this environment.");
+            throw new InvalidOperationException("Connections to local or internal hostnames are disabled in this environment.");
         }
 
-        var addresses = Dns.GetHostAddresses(host);
-        foreach (var addr in addresses)
+        if (IPAddress.TryParse(normalized, out var literalIp))
         {
-            if (IsPrivateOrLinkLocal(addr))
+            if (IsPrivateOrRestricted(literalIp))
+            {
+                throw new InvalidOperationException($"Connections to private/internal IP '{literalIp}' are not allowed.");
+            }
+            return literalIp.IsIPv4MappedToIPv6 ? literalIp.MapToIPv4() : literalIp;
+        }
+
+        var addresses = Dns.GetHostAddresses(normalized);
+        if (addresses.Length == 0)
+        {
+            throw new InvalidOperationException($"Host '{host}' did not resolve to any IP address.");
+        }
+
+        IPAddress? preferred = null;
+        foreach (var raw in addresses)
+        {
+            var addr = raw.IsIPv4MappedToIPv6 ? raw.MapToIPv4() : raw;
+            if (IsPrivateOrRestricted(addr))
             {
                 throw new InvalidOperationException($"Connections to private/internal IP '{addr}' are not allowed.");
             }
+            if (preferred is null || (preferred.AddressFamily == AddressFamily.InterNetworkV6 && addr.AddressFamily == AddressFamily.InterNetwork))
+            {
+                preferred = addr;
+            }
         }
+
+        return preferred!;
     }
 
-    private static bool IsPrivateOrLinkLocal(IPAddress ip)
+    private static bool IsPrivateOrRestricted(IPAddress rawIp)
     {
-        if (IPAddress.IsLoopback(ip))
+        var ip = rawIp.IsIPv4MappedToIPv6 ? rawIp.MapToIPv4() : rawIp;
+
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.Broadcast))
             return true;
 
         if (ip.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6UniqueLocal;
+            return ip.IsIPv6LinkLocal ||
+                   ip.IsIPv6SiteLocal ||
+                   ip.IsIPv6UniqueLocal ||
+                   ip.IsIPv6Multicast;
         }
 
         var bytes = ip.GetAddressBytes();
         return bytes[0] switch
         {
-            10 => true,
-            127 => true,
-            169 when bytes[1] == 254 => true, // Cloud metadata / link-local
-            172 when bytes[1] >= 16 && bytes[1] <= 31 => true,
-            192 when bytes[1] == 168 => true,
-            0 => true,
+            0 => true,                                            // "This" network (0.0.0.0/8)
+            10 => true,                                           // RFC 1918 private (10.0.0.0/8)
+            100 when bytes[1] >= 64 && bytes[1] <= 127 => true,   // CGNAT (100.64.0.0/10)
+            127 => true,                                          // Loopback (127.0.0.0/8)
+            169 when bytes[1] == 254 => true,                     // Link-local & cloud metadata (169.254.0.0/16)
+            172 when bytes[1] >= 16 && bytes[1] <= 31 => true,    // RFC 1918 private (172.16.0.0/12)
+            192 when bytes[1] == 168 => true,                     // RFC 1918 private (192.168.0.0/16)
+            224 or >= 225 and <= 239 => true,                     // Multicast (224.0.0.0/4)
+            >= 240 => true,                                       // Reserved / broadcast (240.0.0.0/4)
             _ => false
         };
     }

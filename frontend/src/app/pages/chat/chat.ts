@@ -99,14 +99,12 @@ export class ChatComponent implements OnInit, OnDestroy {
 
   readonly messages = signal<ChatMessage[]>([]);
   readonly sending = signal(false);
-  readonly viewModes = signal<Record<string, 'table' | 'chart' | 'sql'>>({});
-  readonly activeThoughtSteps = signal<string[]>([]);
+  readonly viewModes = signal<Record<string, 'table' | 'chart'>>({});
   readonly thoughtMeta = signal<Record<string, { seconds: number; steps: string[] }>>({});
   readonly copiedSqlId = signal<string | null>(null);
   readonly showWelcome = signal(true);
   readonly welcomeLeaving = signal(false);
   private activeSub?: Subscription;
-  private thoughtTimers: ReturnType<typeof setTimeout>[] = [];
   private welcomeTimer?: ReturnType<typeof setTimeout>;
   readonly dbHistory = signal<HistoryEntry[]>([]);
   readonly selectedHistoryId = signal<string | null>(null);
@@ -196,6 +194,32 @@ export class ChatComponent implements OnInit, OnDestroy {
 
   toggleHistoryItem(id: string): void {
     this.selectedHistoryId.update((curr) => (curr === id ? null : id));
+  }
+
+  clearDbHistory(): void {
+    this.dbHistory.set([]);
+    this.selectedHistoryId.set(null);
+    try {
+      localStorage.removeItem(this.historyStorageKey());
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private clearAllUserHistory(): void {
+    const prefix = `querysmith_history::${this.auth.user()?.id || 'guest'}::`;
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(prefix)) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    this.dbHistory.set([]);
+    this.selectedHistoryId.set(null);
   }
 
   private historyStorageKey(): string {
@@ -404,6 +428,7 @@ export class ChatComponent implements OnInit, OnDestroy {
     if (id) {
       this.api.disconnect(id).subscribe({ error: () => {} });
     }
+    this.clearAllUserHistory();
     this.auth.logout();
     this.session.clearSession();
     this.router.navigate(['/login']);
@@ -438,7 +463,6 @@ export class ChatComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.activeSub?.unsubscribe();
-    this.clearThoughtTimers();
     if (this.welcomeTimer) clearTimeout(this.welcomeTimer);
   }
 
@@ -463,7 +487,6 @@ export class ChatComponent implements OnInit, OnDestroy {
   stopQuery(): void {
     this.activeSub?.unsubscribe();
     this.activeSub = undefined;
-    this.clearThoughtTimers();
     this.sending.set(false);
   }
 
@@ -520,11 +543,11 @@ export class ChatComponent implements OnInit, OnDestroy {
     return this.thoughtMeta()[id];
   }
 
-  getViewMode(id: string): 'table' | 'chart' | 'sql' {
+  getViewMode(id: string): 'table' | 'chart' {
     return this.viewModes()[id] ?? 'table';
   }
 
-  setViewMode(id: string, mode: 'table' | 'chart' | 'sql'): void {
+  setViewMode(id: string, mode: 'table' | 'chart'): void {
     this.viewModes.update((curr) => ({ ...curr, [id]: mode }));
   }
 
@@ -548,12 +571,10 @@ export class ChatComponent implements OnInit, OnDestroy {
 
     this.sending.set(true);
     const startedAt = performance.now();
-    this.startThoughtTrace();
 
     this.activeSub?.unsubscribe();
     this.activeSub = this.api.sendQuery(sessionId, message).subscribe({
       next: (res) => {
-        this.clearThoughtTimers();
         const elapsedSeconds = Math.max(0.1, (performance.now() - startedAt) / 1000);
         const msgId = crypto.randomUUID();
         let explanation = res.explanation ?? '';
@@ -573,9 +594,17 @@ export class ChatComponent implements OnInit, OnDestroy {
             .trim();
         }
 
+        const completedSteps = ['Retrieved relevant schemas'];
+        if (normalizedRes.sql) completedSteps.push('Generated SQL');
+        if (normalizedRes.isWrite) {
+          completedSteps.push('Blocked write query for safety review');
+        } else if (normalizedRes.rows !== null) {
+          completedSteps.push(`Executed read-only query (${normalizedRes.rows.length} rows)`);
+        }
+
         this.thoughtMeta.update((curr) => ({
           ...curr,
-          [msgId]: { seconds: elapsedSeconds, steps: [...this.activeThoughtSteps()] }
+          [msgId]: { seconds: elapsedSeconds, steps: completedSteps }
         }));
         if (!normalizedRes.isWrite && normalizedRes.chart?.recommended && (normalizedRes.columns?.length ?? 0) >= 2) {
           this.setViewMode(msgId, 'chart');
@@ -594,7 +623,6 @@ export class ChatComponent implements OnInit, OnDestroy {
         this.sending.set(false);
       },
       error: (err) => {
-        this.clearThoughtTimers();
         this.messages.update((list) => [
           ...list,
           {
@@ -611,38 +639,20 @@ export class ChatComponent implements OnInit, OnDestroy {
 
   formatSql(sql: string): string {
     const raw = (sql ?? '').trim();
-    if (!raw) return '';
-    if (raw.includes('\n')) return raw;
+    if (!raw || raw.includes('\n')) return raw;
 
     return raw
-      .replace(/\s+(FROM|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|OFFSET|SET|VALUES|RETURNING)\b/gi, '\n$1')
-      .replace(/\s+((?:LEFT|RIGHT|FULL|INNER|CROSS|OUTER)?\s*JOIN)\b/gi, '\n$1')
-      .replace(/\s+(ON|AND|OR)\b/gi, '\n  $1')
+      .split(/('(?:[^']|'')*')/g)
+      .map((part, idx) =>
+        idx % 2 === 1
+          ? part
+          : part
+              .replace(/\s+(FROM|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|OFFSET|SET|VALUES|RETURNING)\b/gi, '\n$1')
+              .replace(/\s+((?:LEFT|RIGHT|FULL|INNER|CROSS|OUTER)?\s*JOIN)\b/gi, '\n$1')
+              .replace(/\s+(ON|AND|OR)\b/gi, '\n  $1')
+      )
+      .join('')
       .trim();
-  }
-
-  private startThoughtTrace(): void {
-    this.clearThoughtTimers();
-    this.activeThoughtSteps.set(['Embedding question with Gemini']);
-    const schedule = [
-      { delay: 350, step: 'Searching relevant schemas in pgvector' },
-      { delay: 950, step: 'Generating SQL with GPT-OSS 120B' },
-      { delay: 1850, step: 'Executing read-only query' }
-    ];
-    for (const item of schedule) {
-      this.thoughtTimers.push(
-        setTimeout(() => {
-          this.activeThoughtSteps.update((steps) => [...steps, item.step]);
-        }, item.delay)
-      );
-    }
-  }
-
-  private clearThoughtTimers(): void {
-    for (const t of this.thoughtTimers) {
-      clearTimeout(t);
-    }
-    this.thoughtTimers = [];
   }
 
   disconnect(): void {

@@ -130,6 +130,7 @@ app-chat-sidebar { display: contents; }
 .brand span { color: #3b82f6; }
 
 .db-card {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -138,6 +139,9 @@ app-chat-sidebar { display: contents; }
   border: 1px solid #27272a;
   border-radius: 10px;
   margin-bottom: 0.85rem;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 .db-logo {
   width: 28px;

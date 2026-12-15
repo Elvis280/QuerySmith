@@ -138,7 +138,7 @@ public sealed partial class ChatController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Session {SessionId}: Query processing failed", request.SessionId);
-            return StatusCode(500, new { error = $"Query processing failed: {ex.Message}" });
+            return StatusCode(500, new { error = "Query processing failed. Please try again later." });
         }
     }
 

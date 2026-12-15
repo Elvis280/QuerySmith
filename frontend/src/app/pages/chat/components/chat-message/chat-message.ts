@@ -133,7 +133,7 @@ import { QueryResultsComponent } from '../query-results/query-results';
 export class ChatMessageComponent {
   readonly message = input.required<ChatMessage>();
   readonly thoughtMeta = input<{ seconds: number; steps: string[] } | undefined>(undefined);
-  readonly viewMode = input<'table' | 'chart' | 'sql'>('table');
+  readonly viewMode = input<'table' | 'chart'>('table');
   readonly copied = input<boolean>(false);
   readonly formattedSql = input<string>('');
   readonly highlightedSql = input<SafeHtml>('');

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ViewEncapsulation, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ViewEncapsulation, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SchemaInfo } from '../../../../core/models/api.models';
 
@@ -59,8 +59,8 @@ import { SchemaInfo } from '../../../../core/models/api.models';
               [disabled]="editProfileLoading()"
               (keyup.enter)="saveProfile.emit()"
             />
-            @if (editProfileError()) {
-              <div class="p-banner-error">{{ editProfileError() }}</div>
+            @if (editProfileError() || avatarError()) {
+              <div class="p-banner-error">{{ avatarError() || editProfileError() }}</div>
             }
             <div class="p-modal-foot">
               <button type="button" class="p-btn-outline" (click)="closeEditProfile.emit()" [disabled]="editProfileLoading()">Cancel</button>
@@ -177,21 +177,43 @@ export class DatabaseDialogComponent {
   readonly toggleNewSchema = output<string>();
   readonly connectNewDb = output<void>();
 
+  readonly avatarError = signal<string | null>(null);
+
   onAvatarFileSelected(event: Event): void {
     const inputEl = event.target as HTMLInputElement;
     const file = inputEl.files?.[0];
+    inputEl.value = '';
     if (!file) return;
 
+    this.avatarError.set(null);
+    if (!file.type.startsWith('image/')) {
+      this.avatarError.set('Please select a valid image file.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      this.avatarError.set('Image must be 5 MB or smaller.');
+      return;
+    }
+
     const reader = new FileReader();
+    reader.onerror = () => {
+      this.avatarError.set('Failed to read the selected image file.');
+    };
     reader.onload = () => {
       const img = new Image();
+      img.onerror = () => {
+        this.avatarError.set('Could not decode the selected image.');
+      };
       img.onload = () => {
         const size = 160;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext('2d');
-        if (!ctx) return;
+        if (!ctx) {
+          this.avatarError.set('Failed to process image.');
+          return;
+        }
 
         const minSide = Math.min(img.width, img.height);
         const sx = (img.width - minSide) / 2;
@@ -202,6 +224,5 @@ export class DatabaseDialogComponent {
       img.src = String(reader.result || '');
     };
     reader.readAsDataURL(file);
-    inputEl.value = '';
   }
 }
