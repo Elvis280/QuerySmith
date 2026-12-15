@@ -30,11 +30,9 @@ import { AuthService } from '../../core/services/auth.service';
       <div
         class="auth-card-shell"
         [class.is-signup]="mode() === 'signup'"
-        [class.is-expanding]="morphPhase() === 'expanding'"
-        [class.is-entering-chat]="isEnteringChat()"
       >
-        <!-- Diagonal Gradient Panel (expands to 100% then contracts to opposite side) -->
-        <div class="auth-diagonal-blue" aria-hidden="true"></div>
+        <!-- Diagonal Accent Panel -->
+        <div class="auth-diagonal-panel" aria-hidden="true"></div>
 
         <!-- Logo Reveal Overlay for Chat Page -->
         @if (isEnteringChat()) {
@@ -160,9 +158,6 @@ import { AuthService } from '../../core/services/auth.service';
               @if (error()) {
                 <div class="banner banner--error" role="alert">{{ error() }}</div>
               }
-              @if (notice()) {
-                <div class="banner banner--info" role="status">{{ notice() }}</div>
-              }
 
               <button type="submit" class="btn-submit" [disabled]="loading()">
                 @if (loading()) {
@@ -192,31 +187,24 @@ import { AuthService } from '../../core/services/auth.service';
         </main>
 
         <!-- Welcome Panel (Right on Login, Left on Sign Up) -->
-        <aside class="auth-welcome-panel">
-          <div class="auth-welcome-panel__inner">
-            <span class="welcome-eyebrow">
-              {{ mode() === 'login' ? 'QUERYSMITH AI' : 'GET STARTED' }}
-            </span>
-            <h1>{{ mode() === 'login' ? 'Welcome Back!' : 'Join QuerySmith' }}</h1>
-            <p>
-              {{
-                mode() === 'login'
-                  ? 'Your data, your questions. Natural-language SQL for PostgreSQL.'
-                  : 'Save your database connections and cached schema embeddings in one place.'
-              }}
-            </p>
-          </div>
-        </aside>
+        <aside class="auth-welcome-panel" aria-hidden="true"></aside>
       </div>
     </div>
   `,
   styles: [`
     :host {
+      --bg-obsidian: #080808;
+      --bg-charcoal: #111111;
+      --accent-blue: #38bdf8;
+      --accent-blue-mid: #1d4ed8;
+      --accent-blue-dark: #0b1936;
+      --text-warm: #f5f2ef;
+      --text-muted: #929292;
       display: block;
       min-height: 100vh;
       min-height: 100dvh;
-      background: #080808;
-      color: #f5f2ef;
+      background: var(--bg-obsidian);
+      color: var(--text-warm);
       font-family: 'Satoshi', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     }
 
@@ -225,11 +213,7 @@ import { AuthService } from '../../core/services/auth.service';
       min-height: 100vh;
       min-height: 100dvh;
       width: 100%;
-      background:
-        radial-gradient(circle at 12% 18%, rgba(37, 89, 237, 0.28), transparent 46%),
-        radial-gradient(circle at 28% 85%, rgba(253, 186, 116, 0.12), transparent 42%),
-        radial-gradient(circle at 88% 82%, rgba(6, 182, 212, 0.22), transparent 46%),
-        #080808;
+      background: url('/login-bg.webp') center / cover no-repeat;
       overflow-x: hidden;
     }
 
@@ -254,31 +238,33 @@ import { AuthService } from '../../core/services/auth.service';
       z-index: 1;
     }
 
-    /* 2D Rotating Diagonal Wipe pivoting at the bottom center (left: 50%, top: 100%) */
-    .auth-diagonal-blue {
+    /* Coordinated Diagonal Obsidian Cover (covers form side; reveals image on welcome side) */
+    .auth-diagonal-panel {
       position: absolute;
       left: 50%;
       top: 100%;
       width: 260vmax;
       height: 260vmax;
       background:
-        radial-gradient(circle at 65% 35%, rgba(56, 189, 248, 0.35), transparent 45%),
-        radial-gradient(circle at 35% 65%, rgba(37, 89, 237, 0.45), transparent 50%),
-        linear-gradient(135deg, #09132b 0%, #1d4ed8 52%, #0284c7 100%);
-      clip-path: polygon(50% 0, 100% 0, 100% 100%, 50% 100%);
+        radial-gradient(circle at 30% 35%, rgba(29, 78, 216, 0.14), transparent 45%),
+        var(--bg-obsidian);
+      clip-path: polygon(0 0, 50% 0, 50% 100%, 0 100%);
       transform: translate(-50%, -50%) rotate(-12deg);
       transform-origin: center center;
-      transition: transform 0.45s cubic-bezier(0.65, 0, 0.35, 1);
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
       will-change: transform;
       z-index: 1;
       pointer-events: none;
     }
-    .auth-card-shell.is-signup .auth-diagonal-blue {
-      transform: translate(-50%, -50%) rotate(-168deg);
+    .auth-card-shell.is-signup .auth-diagonal-panel {
+      transform: translate(-50%, -50%) rotate(168deg);
     }
-    .auth-card-shell.is-expanding .auth-diagonal-blue,
-    .auth-card-shell.is-signup.is-expanding .auth-diagonal-blue {
-      transform: translate(-50%, -50%) rotate(-90deg);
+    .auth-diagonal-ascii-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
     }
 
     /* Expanding Logo Reveal Overlay for Chat Page */
@@ -385,7 +371,7 @@ import { AuthService } from '../../core/services/auth.service';
       transition: color 0.18s ease;
     }
     .back-link:hover {
-      color: #38bdf8;
+      color: var(--accent-blue);
     }
 
     .auth-form-head h2 {
@@ -437,7 +423,7 @@ import { AuthService } from '../../core/services/auth.service';
       transition: border-color 0.22s ease;
     }
     .input-line:focus-within {
-      border-bottom-color: #38bdf8;
+      border-bottom-color: var(--accent-blue);
     }
     .input-line input {
       width: 100%;
@@ -470,7 +456,7 @@ import { AuthService } from '../../core/services/auth.service';
       transition: color 0.15s ease;
     }
     .toggle-vis:hover {
-      color: #38bdf8;
+      color: var(--accent-blue);
     }
 
     .banner {
@@ -484,11 +470,6 @@ import { AuthService } from '../../core/services/auth.service';
       border: 1px solid #ebc1ad;
       color: #f5d6c5;
     }
-    .banner--info {
-      background: #111111;
-      border: 1px solid #929292;
-      color: #f5f2ef;
-    }
 
     .btn-submit {
       margin-top: 6px;
@@ -496,18 +477,17 @@ import { AuthService } from '../../core/services/auth.service';
       padding: 12px 20px;
       border-radius: 999px;
       border: none;
-      background: linear-gradient(135deg, #2563eb 0%, #06b6d4 100%);
+      background: linear-gradient(135deg, var(--accent-blue-mid) 0%, var(--accent-blue) 100%);
       color: #ffffff;
       font-family: inherit;
       font-size: 14.5px;
       font-weight: 700;
       cursor: pointer;
-      box-shadow: 0 8px 24px rgba(37, 99, 235, 0.35);
-      transition: transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+      transition: transform 0.18s ease, opacity 0.18s ease;
     }
     .btn-submit:hover:not(:disabled) {
+      opacity: 0.92;
       transform: translateY(-1px);
-      box-shadow: 0 12px 28px rgba(56, 189, 248, 0.45);
     }
     .btn-submit:active:not(:disabled) {
       transform: translateY(0);
@@ -531,15 +511,15 @@ import { AuthService } from '../../core/services/auth.service';
       background: none;
       border: none;
       padding: 0;
-      color: #38bdf8;
+      color: var(--accent-blue);
       font-family: inherit;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      transition: color 0.15s ease;
+      transition: opacity 0.15s ease;
     }
     .switch-link:hover {
-      color: #7dd3fc;
+      opacity: 0.85;
       text-decoration: underline;
     }
 
@@ -575,8 +555,8 @@ import { AuthService } from '../../core/services/auth.service';
       transition: border-color 0.18s ease, color 0.18s ease;
     }
     .btn-guest:hover:not(:disabled) {
-      border-color: #38bdf8;
-      color: #38bdf8;
+      border-color: var(--accent-blue);
+      color: var(--accent-blue);
     }
     .btn-guest:disabled {
       opacity: 0.6;
@@ -600,43 +580,12 @@ import { AuthService } from '../../core/services/auth.service';
       grid-column: 1;
     }
 
-    .auth-welcome-panel__inner {
-      max-width: 340px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 14px;
-      opacity: 1;
-      transition: opacity 0.28s ease 0.12s;
-    }
-    .welcome-eyebrow {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.18em;
-      text-transform: uppercase;
-      color: #bae6fd;
-    }
-    .auth-welcome-panel h1 {
-      margin: 0;
-      font-size: clamp(30px, 3.2vw, 40px);
-      font-weight: 800;
-      letter-spacing: -0.025em;
-      line-height: 1.1;
-      color: #ffffff;
-    }
-    .auth-welcome-panel p {
-      margin: 0;
-      font-size: 15px;
-      line-height: 1.6;
-      color: rgba(241, 245, 249, 0.9);
-    }
-
     @media (max-width: 768px) {
       .auth-card-shell {
         grid-template-columns: 1fr;
         min-height: 100dvh;
       }
-      .auth-diagonal-blue {
+      .auth-diagonal-panel {
         display: none;
       }
       .auth-welcome-panel,
@@ -644,13 +593,14 @@ import { AuthService } from '../../core/services/auth.service';
         grid-column: 1;
         grid-row: 1;
         padding: 32px 24px;
-        background: linear-gradient(135deg, #0b1936 0%, #1d4ed8 55%, #06b6d4 100%);
+        background: transparent;
       }
       .auth-form-panel,
       .auth-card-shell.is-signup .auth-form-panel {
         grid-column: 1;
         grid-row: 2;
         padding: 28px 22px;
+        background: var(--bg-obsidian);
       }
     }
   `]
@@ -664,12 +614,8 @@ export class LoginComponent implements OnInit {
   readonly showPassword = signal(false);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
-  readonly notice = signal<string | null>(null);
 
-  readonly morphPhase = signal<'idle' | 'expanding' | 'contracting'>('idle');
   readonly isEnteringChat = signal(false);
-  private expandTimer: ReturnType<typeof setTimeout> | null = null;
-  private contractTimer: ReturnType<typeof setTimeout> | null = null;
 
   name = '';
   email = '';
@@ -683,26 +629,13 @@ export class LoginComponent implements OnInit {
   }
 
   setMode(next: 'login' | 'signup'): void {
-    if (this.mode() === next || this.morphPhase() !== 'idle') return;
-    if (this.expandTimer) clearTimeout(this.expandTimer);
-    if (this.contractTimer) clearTimeout(this.contractTimer);
-
+    if (this.mode() === next) return;
+    this.mode.set(next);
     this.error.set(null);
-    this.notice.set(null);
-    this.morphPhase.set('expanding');
-
-    this.expandTimer = setTimeout(() => {
-      this.mode.set(next);
-      this.morphPhase.set('contracting');
-      this.contractTimer = setTimeout(() => {
-        this.morphPhase.set('idle');
-      }, 390);
-    }, 390);
   }
 
   submit(): void {
     this.error.set(null);
-    this.notice.set(null);
 
     const trimmedEmail = this.email.trim();
     if (this.mode() === 'signup' && !this.name.trim()) {
