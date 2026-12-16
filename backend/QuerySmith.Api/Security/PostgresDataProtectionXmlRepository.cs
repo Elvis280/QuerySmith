@@ -19,10 +19,11 @@ public sealed class PostgresDataProtectionXmlRepository : IXmlRepository
         string connectionString,
         ILogger<PostgresDataProtectionXmlRepository> logger)
     {
-        var csb = UriSafetyValidator.ParseAndValidate(
-            connectionString,
-            allowPrivateNetworks: true,
-            commandTimeoutSeconds: 15);
+        var trimmed = (connectionString ?? string.Empty).Trim();
+        var csb = trimmed.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) ||
+                  trimmed.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase)
+            ? UriSafetyValidator.ParseAndValidate(trimmed, allowPrivateNetworks: true, commandTimeoutSeconds: 15)
+            : new NpgsqlConnectionStringBuilder(trimmed) { Timeout = 10, CommandTimeout = 20 };
         _connectionString = csb.ConnectionString;
         _logger = logger;
     }
@@ -46,7 +47,7 @@ public sealed class PostgresDataProtectionXmlRepository : IXmlRepository
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load Data Protection keys from PostgreSQL.");
-            return [];
+            throw;
         }
     }
 

@@ -92,8 +92,17 @@ builder.Services.AddRateLimiter(options =>
             token);
     };
 
-    static string PartitionKey(HttpContext ctx) =>
-        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    static string PartitionKey(HttpContext ctx)
+    {
+        var forwarded = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(forwarded))
+        {
+            var firstIp = forwarded.Split(',')[0].Trim();
+            if (!string.IsNullOrEmpty(firstIp))
+                return firstIp;
+        }
+        return ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    }
 
     options.AddPolicy("auth", ctx => RateLimitPartition.GetFixedWindowLimiter(
         PartitionKey(ctx),
