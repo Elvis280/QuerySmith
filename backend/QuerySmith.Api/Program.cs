@@ -69,8 +69,16 @@ if (!string.IsNullOrWhiteSpace(vectorStoreConn))
 }
 else
 {
-    dpBuilder.PersistKeysToFileSystem(
-        new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, "App_Data", "keys")));
+    try
+    {
+        var keysDir = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "keys");
+        Directory.CreateDirectory(keysDir);
+        dpBuilder.PersistKeysToFileSystem(new DirectoryInfo(keysDir));
+    }
+    catch
+    {
+        // Shared IIS hosts may restrict write access; fall back to default DataProtection behavior.
+    }
 }
 
 builder.Services.AddRateLimiter(options =>
