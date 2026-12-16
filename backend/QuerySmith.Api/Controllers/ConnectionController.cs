@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using QuerySmith.Api.Configuration;
@@ -46,6 +47,7 @@ public sealed class ConnectionController : ControllerBase
 
     private string SampleSchemaName => string.IsNullOrWhiteSpace(_sampleDb.SchemaName) ? "public" : _sampleDb.SchemaName;
 
+    [EnableRateLimiting("connect")]
     [HttpPost("discover-schemas")]
     public Task<ActionResult<DiscoverSchemasResponse>> DiscoverSchemas(
         [FromBody] DiscoverSchemasRequest request,
@@ -64,6 +66,7 @@ public sealed class ConnectionController : ControllerBase
             ));
         }, "Failed to discover schemas");
 
+    [EnableRateLimiting("connect")]
     [HttpPost("connect-sample")]
     public Task<ActionResult<ConnectResponse>> ConnectSample(
         [FromBody] ConnectSampleRequest? request,
@@ -101,6 +104,7 @@ public sealed class ConnectionController : ControllerBase
         }, "Failed to connect to sample database");
     }
 
+    [EnableRateLimiting("connect")]
     [HttpPost("connect")]
     public Task<ActionResult<ConnectResponse>> Connect(
         [FromBody] ConnectRequest request,
@@ -114,14 +118,15 @@ public sealed class ConnectionController : ControllerBase
                 _security.CommandTimeoutSeconds);
 
             var sampleSchema = SampleSchemaName;
-            var isSample = IsSampleConnection(connBuilder) && IsSampleOnlySchema(request.SelectedSchemas, sampleSchema);
+            var originalHost = UriSafetyValidator.ExtractHost(request.DatabaseUri);
+            var isSample = IsSampleConnection(connBuilder, originalHost) && IsSampleOnlySchema(request.SelectedSchemas, sampleSchema);
             var effectiveSchemas = isSample ? [sampleSchema] : request.SelectedSchemas;
 
             if (currentUser is not null)
             {
                 var candidateDbId = isSample
                     ? PgVectorSchemaService.SampleDatabaseId
-                    : UserStoreService.ComputeUserDatabaseId(connBuilder, effectiveSchemas);
+                    : UserStoreService.ComputeUserDatabaseId(connBuilder, effectiveSchemas, originalHost);
                 if (await _userStore.ExistsUserDatabaseAsync(currentUser.Id, candidateDbId, cancellationToken))
                 {
                     return Conflict(new
@@ -171,6 +176,7 @@ public sealed class ConnectionController : ControllerBase
         return Ok(result);
     }
 
+    [EnableRateLimiting("connect")]
     [HttpPost("saved/{savedId:guid}/connect")]
     public Task<ActionResult<ConnectResponse>> ConnectSavedDatabase(
         Guid savedId,
@@ -186,22 +192,34 @@ public sealed class ConnectionController : ControllerBase
             if (saved is null)
                 return NotFound(new { error = "Saved database not found." });
 
-            if (string.IsNullOrWhiteSpace(saved.DecryptedUri))
-                return BadRequest(new { error = "Saved connection URI could not be decrypted. Please reconnect with your URI." });
+            var effectiveUri = saved.DecryptedUri;
+            var healSampleUri = false;
+            if (string.IsNullOrWhiteSpace(effectiveUri))
+            {
+                if (saved.IsSample && !string.IsNullOrWhiteSpace(_sampleDb.ConnectionString))
+                {
+                    effectiveUri = _sampleDb.ConnectionString;
+                    healSampleUri = true;
+                }
+                else
+                {
+                    return BadRequest(new { error = "Saved connection URI could not be decrypted. Please delete this saved database and reconnect with your URI." });
+                }
+            }
 
             var connBuilder = UriSafetyValidator.ParseAndValidate(
-                saved.DecryptedUri,
+                effectiveUri,
                 _security.AllowPrivateNetworkConnections,
                 _security.CommandTimeoutSeconds);
 
             return await ConnectInternalAsync(
                 connBuilder,
-                saved.DecryptedUri,
+                effectiveUri,
                 saved.SelectedSchemas,
                 request?.SessionId,
                 saved.IsSample,
                 currentUser,
-                existingSavedId: saved.Id,
+                existingSavedId: healSampleUri ? null : saved.Id,
                 cancellationToken);
         }, "Failed to connect to saved database");
 
@@ -268,15 +286,20 @@ public sealed class ConnectionController : ControllerBase
             connectionString, selectedSchemas, cancellationToken);
         var schemaMs = sw.ElapsedMilliseconds;
 
-        var existingSession = !string.IsNullOrWhiteSpace(requestedSessionId)
+        var previousSession = !string.IsNullOrWhiteSpace(requestedSessionId)
             ? _sessionStore.GetSession(requestedSessionId)
             : null;
+        if (previousSession is not null && !SessionStoreService.IsOwnedBy(previousSession, currentUser?.Id))
+        {
+            return StatusCode(403, new { error = "You do not have access to this session." });
+        }
 
+        var originalHost = UriSafetyValidator.ExtractHost(rawUri);
         var isPersistentUserDb = !isSample && currentUser is not null;
         var databaseId = isSample
             ? PgVectorSchemaService.SampleDatabaseId
             : isPersistentUserDb
-                ? UserStoreService.ComputeUserDatabaseId(connBuilder, selectedSchemas)
+                ? UserStoreService.ComputeUserDatabaseId(connBuilder, selectedSchemas, originalHost)
                 : Guid.NewGuid().ToString("N");
 
         var persistentVectorSessionId = isSample
@@ -285,26 +308,14 @@ public sealed class ConnectionController : ControllerBase
                 ? UserStoreService.GetUserVectorSessionId(currentUser!.Id)
                 : null;
 
-        string sessionId;
-        var vectorSessionId = persistentVectorSessionId ?? string.Empty;
-
-        if (existingSession is not null)
-        {
-            sessionId = requestedSessionId!;
-            if (persistentVectorSessionId is null)
-                vectorSessionId = sessionId;
-        }
-        else
-        {
-            sessionId = _sessionStore.CreateSession(
-                connectionString,
-                databaseName,
-                databaseId,
-                tables,
-                persistentVectorSessionId);
-            if (persistentVectorSessionId is null)
-                vectorSessionId = sessionId;
-        }
+        var sessionId = _sessionStore.CreateSession(
+            connectionString,
+            databaseName,
+            databaseId,
+            tables,
+            persistentVectorSessionId,
+            currentUser?.Id);
+        var vectorSessionId = persistentVectorSessionId ?? sessionId;
 
         // 2. For the sample DB or a signed-in user's saved DB, reuse persistent Neon pgvector embeddings.
         if (tables.Count > 0)
@@ -376,28 +387,15 @@ public sealed class ConnectionController : ControllerBase
             }
         }
 
-        // 3. Only after new connection, extraction, embedding, and pgvector storage all succeeded:
-        //    switch the active database on the session and delete the previous ephemeral database's embeddings.
-        if (existingSession is not null)
+        // 3. Only after new session, extraction, embedding, and pgvector storage all succeeded:
+        //    clean up the caller's previous owned session and its ephemeral embeddings.
+        if (previousSession is not null && !string.IsNullOrWhiteSpace(requestedSessionId))
         {
-            var previousVectorSessionId = existingSession.VectorSessionId;
-            var previousDatabaseId = _sessionStore.SwitchDatabase(
-                sessionId,
-                connectionString,
-                databaseName,
-                databaseId,
-                tables,
-                vectorSessionId);
-
-            if (!string.IsNullOrWhiteSpace(previousDatabaseId)
-                && previousDatabaseId != databaseId
-                && previousDatabaseId != PgVectorSchemaService.SampleDatabaseId
-                && !previousVectorSessionId.StartsWith("user-", StringComparison.Ordinal))
+            _sessionStore.RemoveSession(requestedSessionId);
+            if (!previousSession.VectorSessionId.StartsWith("user-", StringComparison.Ordinal)
+                && previousSession.DatabaseId != PgVectorSchemaService.SampleDatabaseId)
             {
-                await _vectorService.DeleteDatabaseAsync(sessionId, previousDatabaseId, cancellationToken);
-                _logger.LogInformation(
-                    "Session {SessionId}: switched database from {OldDatabaseId} to {NewDatabaseId} and cleaned up previous embeddings.",
-                    sessionId, previousDatabaseId, databaseId);
+                await _vectorService.DeleteSessionAsync(requestedSessionId, cancellationToken);
             }
         }
 
@@ -458,7 +456,7 @@ public sealed class ConnectionController : ControllerBase
         }
     }
 
-    private bool IsSampleConnection(NpgsqlConnectionStringBuilder candidate)
+    private bool IsSampleConnection(NpgsqlConnectionStringBuilder candidate, string? candidateOriginalHost = null)
     {
         if (string.IsNullOrWhiteSpace(_sampleDb.ConnectionString))
             return false;
@@ -469,8 +467,12 @@ public sealed class ConnectionController : ControllerBase
                 _sampleDb.ConnectionString,
                 _security.AllowPrivateNetworkConnections,
                 _security.CommandTimeoutSeconds);
+            var sampleHost = UriSafetyValidator.ExtractHost(_sampleDb.ConnectionString);
+            var hostMatches = !string.IsNullOrWhiteSpace(candidateOriginalHost) && !string.IsNullOrWhiteSpace(sampleHost)
+                ? string.Equals(candidateOriginalHost, sampleHost, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(candidate.Host, sample.Host, StringComparison.OrdinalIgnoreCase);
 
-            return string.Equals(candidate.Host, sample.Host, StringComparison.OrdinalIgnoreCase)
+            return hostMatches
                 && candidate.Port == sample.Port
                 && string.Equals(candidate.Database, sample.Database, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(candidate.Username, sample.Username, StringComparison.Ordinal);
@@ -514,6 +516,13 @@ public sealed class ConnectionController : ControllerBase
     [HttpPost("{sessionId}/disconnect")]
     public async Task<IActionResult> Disconnect(string sessionId, CancellationToken cancellationToken)
     {
+        var currentUser = _userStore.ValidateBearerToken(Request.Headers.Authorization);
+        var session = _sessionStore.GetSession(sessionId);
+        if (session is not null && !SessionStoreService.IsOwnedBy(session, currentUser?.Id))
+        {
+            return StatusCode(403, new { error = "You do not have access to this session." });
+        }
+
         _sessionStore.RemoveSession(sessionId);
         await _vectorService.DeleteSessionAsync(sessionId, cancellationToken);
         return NoContent();

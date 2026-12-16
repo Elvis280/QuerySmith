@@ -15,12 +15,13 @@ Natural-language PostgreSQL intelligence. Connect any PostgreSQL database (or tr
 
 - **Schema Discovery & Selection:** Connect via PostgreSQL URI, inspect available schemas, and index only the schemas you choose.
 - **Semantic + Lexical Schema Retrieval:** Combines `pgvector` cosine-similarity search with lexical table matching and 1-hop foreign-key expansion for accurate multi-table `JOIN`s.
-- **Read-Only Safety by Design:**
-  - URI validation and optional private-network SSRF protection (`UriSafetyValidator`).
+- **Read-Only Safety & Security by Design:**
+  - URI validation, private-network SSRF protection (disabled by default in production), and DNS-rebinding IP pinning (`UriSafetyValidator`).
+  - Per-user session ownership enforcement, IP-based rate limiting on auth/connection/query endpoints, and persistent Data Protection keys in PostgreSQL.
   - Single-statement enforcement and write-keyword detection (`SqlExecutionService`).
-  - Read queries run inside `READ ONLY` transactions; write queries (`INSERT`, `UPDATE`, `DELETE`, DDL) are blocked with an estimated row-impact warning card so you can review and run them manually.
+  - Read queries run inside `READ ONLY` transactions; write queries (`INSERT`, `UPDATE`, `DELETE`, DDL) are blocked with an estimated row-impact warning card (returning `null` when unavailable) so you can review and run them manually.
 - **Accounts & Saved Workspaces:** Register/sign in (or continue as the built-in Test User) to store encrypted PostgreSQL URIs and reuse cached `pgvector` schema embeddings across sessions, plus edit your profile name and avatar.
-- **Interactive Chat Workspace:** `@table` and `/command` autocomplete, thinking trace, formatted SQL blocks with one-click copy, CSV export, Chart.js visualizations, and per-database query history.
+- **Interactive Chat Workspace:** `@table` and `/command` autocomplete, Query Execution Summary, formatted SQL blocks with one-click copy, CSV export, Chart.js visualizations, and local per-database query history (explicitly cleared on sign out or via Clear History).
 - **Persistent Embeddings:** Sample and saved database schema embeddings are cached in `pgvector` to avoid redundant embedding calls, while temporary session embeddings are cleaned up on disconnect or TTL expiration.
 
 ## Project Structure
@@ -32,7 +33,7 @@ QuerySmith/
 │       ├── Configuration/      # Strongly typed options (QuerySmithOptions)
 │       ├── Controllers/        # AuthController, ConnectionController, ChatController
 │       ├── Models/             # Request/response DTOs
-│       ├── Security/           # UriSafetyValidator
+│       ├── Security/           # UriSafetyValidator, PostgresDataProtectionXmlRepository
 │       └── Services/           # Schema extraction, pgvector, Gemini embeddings, Groq LLM, SQL execution
 ├── frontend/
 │   ├── public/                 # Static WebP assets (logo.webp, pg.webp, login-bg.webp, image.webp)

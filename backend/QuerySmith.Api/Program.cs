@@ -1,4 +1,10 @@
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
+using Microsoft.AspNetCore.RateLimiting;
 using QuerySmith.Api.Configuration;
+using QuerySmith.Api.Security;
 using QuerySmith.Api.Services;
 using QuerySmith.Api.Services.Interfaces;
 using Serilog;
@@ -48,7 +54,66 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddMemoryCache();
-builder.Services.AddDataProtection();
+
+var dpBuilder = builder.Services.AddDataProtection()
+    .SetApplicationName("QuerySmith");
+var vectorStoreConn = builder.Configuration["QuerySmith:VectorStore:ConnectionString"];
+if (!string.IsNullOrWhiteSpace(vectorStoreConn))
+{
+    builder.Services.AddSingleton<IXmlRepository>(sp =>
+        new PostgresDataProtectionXmlRepository(
+            vectorStoreConn,
+            sp.GetRequiredService<ILogger<PostgresDataProtectionXmlRepository>>()));
+    builder.Services.AddOptions<KeyManagementOptions>()
+        .Configure<IXmlRepository>((opts, repo) => opts.XmlRepository = repo);
+}
+else
+{
+    dpBuilder.PersistKeysToFileSystem(
+        new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, "App_Data", "keys")));
+}
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, token) =>
+    {
+        context.HttpContext.Response.ContentType = "application/json";
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new { error = "Too many requests. Please slow down and try again." },
+            token);
+    };
+
+    static string PartitionKey(HttpContext ctx) =>
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    options.AddPolicy("auth", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        PartitionKey(ctx),
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 15,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("connect", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        PartitionKey(ctx),
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 15,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("query", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        PartitionKey(ctx),
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 30,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+});
 
 var allowedOrigins = builder.Configuration
     .GetSection("QuerySmith:Cors:AllowedOrigins")
@@ -84,6 +149,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseSerilogRequestLogging();
 app.UseCors("FrontendPolicy");
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 

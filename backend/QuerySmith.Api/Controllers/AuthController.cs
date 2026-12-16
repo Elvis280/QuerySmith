@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using QuerySmith.Api.Models;
 using QuerySmith.Api.Services;
 
@@ -17,6 +18,7 @@ public sealed class AuthController : ControllerBase
         _logger = logger;
     }
 
+    [EnableRateLimiting("auth")]
     [HttpPost("register")]
     public async Task<ActionResult<AuthResponse>> Register(
         [FromBody] RegisterRequest request,
@@ -48,6 +50,7 @@ public sealed class AuthController : ControllerBase
         }
     }
 
+    [EnableRateLimiting("auth")]
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login(
         [FromBody] LoginRequest request,
@@ -74,6 +77,7 @@ public sealed class AuthController : ControllerBase
         }
     }
 
+    [EnableRateLimiting("auth")]
     [HttpPost("test-user")]
     public async Task<ActionResult<AuthResponse>> LoginTestUser(CancellationToken cancellationToken)
     {

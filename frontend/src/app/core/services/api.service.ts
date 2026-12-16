@@ -87,14 +87,19 @@ export class ApiService {
   }
 
   disconnect(sessionId: string): Observable<void> {
-    return this.http.delete<void>(`${this.baseUrl}/connections/${sessionId}`);
+    return this.http.delete<void>(`${this.baseUrl}/connections/${sessionId}`, this.authOptions());
   }
 
   disconnectBeacon(sessionId: string): void {
-    navigator.sendBeacon(`${this.baseUrl}/connections/${sessionId}/disconnect`);
+    const token = this.auth.token();
+    void fetch(`${this.baseUrl}/connections/${sessionId}/disconnect`, {
+      method: 'POST',
+      keepalive: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    }).catch(() => {});
   }
 
   sendQuery(sessionId: string, message: string): Observable<ChatQueryResponse> {
-    return this.http.post<ChatQueryResponse>(`${this.baseUrl}/chat/query`, { sessionId, message });
+    return this.http.post<ChatQueryResponse>(`${this.baseUrl}/chat/query`, { sessionId, message }, this.authOptions());
   }
 }

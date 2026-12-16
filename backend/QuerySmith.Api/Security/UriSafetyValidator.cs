@@ -83,15 +83,24 @@ public static class UriSafetyValidator
             builder.Host = ValidateAndResolvePublicHost(builder.Host!).ToString();
         }
 
-        // Prevent arbitrary user URIs from exhausting server connection pools
-        // and skip pg_proc/pg_type catalog loading on restricted/serverless Postgres roles.
+        // Use a small bounded connection pool so repeat queries reuse TLS connections
+        // without exhausting server connection pools, and skip pg_proc/pg_type catalog loading.
         // Add +5s buffer over Postgres statement_timeout so 57014 fires cleanly before socket timeout.
-        builder.Pooling = false;
+        builder.Pooling = true;
+        builder.MaxPoolSize = 5;
+        builder.ConnectionIdleLifetime = 60;
         builder.Timeout = 10;
         builder.CommandTimeout = commandTimeoutSeconds + 5;
         builder.ServerCompatibilityMode = ServerCompatibilityMode.NoTypeLoading;
 
         return builder;
+    }
+
+    public static string ExtractHost(string databaseUri)
+    {
+        if (Uri.TryCreate(databaseUri.Trim(), UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host))
+            return uri.Host;
+        return string.Empty;
     }
 
     private static IPAddress ValidateAndResolvePublicHost(string host)

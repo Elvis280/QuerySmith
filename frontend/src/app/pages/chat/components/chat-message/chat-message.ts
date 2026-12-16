@@ -28,7 +28,7 @@ import { QueryResultsComponent } from '../query-results/query-results';
                 [working]="false"
                 [elapsed]="thought.seconds"
                 [steps]="thought.steps"
-                doneLabel="Thought for"
+                doneLabel="Query Execution Summary"
                 color="#78839A"
                 glyphColor="#233B72"
                 [fontSize]="13"

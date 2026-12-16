@@ -426,13 +426,17 @@ public sealed class UserStoreService
 
     public static string ComputeUserDatabaseId(
         NpgsqlConnectionStringBuilder connBuilder,
-        IReadOnlyList<string>? selectedSchemas)
+        IReadOnlyList<string>? selectedSchemas,
+        string? originalHost = null)
     {
         var schemasPart = selectedSchemas is { Count: > 0 }
             ? string.Join(",", selectedSchemas.Select(s => s.Trim().ToLowerInvariant()).OrderBy(s => s))
             : "default";
 
-        var raw = $"{connBuilder.Host?.ToLowerInvariant()}:{connBuilder.Port}/{connBuilder.Database?.ToLowerInvariant()}|{connBuilder.Username?.ToLowerInvariant()}|{schemasPart}";
+        var hostPart = !string.IsNullOrWhiteSpace(originalHost)
+            ? originalHost.Trim().ToLowerInvariant()
+            : connBuilder.Host?.ToLowerInvariant();
+        var raw = $"{hostPart}:{connBuilder.Port}/{connBuilder.Database?.ToLowerInvariant()}|{connBuilder.Username?.ToLowerInvariant()}|{schemasPart}";
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
         return "db-" + Convert.ToHexString(bytes)[..24].ToLowerInvariant();
     }

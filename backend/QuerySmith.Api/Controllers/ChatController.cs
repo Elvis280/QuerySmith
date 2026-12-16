@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using QuerySmith.Api.Configuration;
 using QuerySmith.Api.Models;
@@ -16,6 +18,7 @@ public sealed partial class ChatController : ControllerBase
     private const int MaxContextTables = 12;
 
     private readonly SessionStoreService _sessionStore;
+    private readonly UserStoreService _userStore;
     private readonly IEmbeddingService _embeddingService;
     private readonly IVectorSchemaService _vectorService;
     private readonly ILlmQueryService _llmService;
@@ -25,6 +28,7 @@ public sealed partial class ChatController : ControllerBase
 
     public ChatController(
         SessionStoreService sessionStore,
+        UserStoreService userStore,
         IEmbeddingService embeddingService,
         IVectorSchemaService vectorService,
         ILlmQueryService llmService,
@@ -33,6 +37,7 @@ public sealed partial class ChatController : ControllerBase
         ILogger<ChatController> logger)
     {
         _sessionStore = sessionStore;
+        _userStore = userStore;
         _embeddingService = embeddingService;
         _vectorService = vectorService;
         _llmService = llmService;
@@ -41,6 +46,7 @@ public sealed partial class ChatController : ControllerBase
         _logger = logger;
     }
 
+    [EnableRateLimiting("query")]
     [HttpPost("query")]
     public async Task<ActionResult<ChatQueryResponse>> Query(
         [FromBody] ChatQueryRequest request,
@@ -49,9 +55,12 @@ public sealed partial class ChatController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.Message))
             return BadRequest(new { error = "Message cannot be empty." });
 
+        var currentUser = _userStore.ValidateBearerToken(Request.Headers.Authorization);
         var session = _sessionStore.GetSession(request.SessionId);
         if (session is null)
             return NotFound(new { error = "Session not found or expired. Please reconnect your database." });
+        if (!SessionStoreService.IsOwnedBy(session, currentUser?.Id))
+            return StatusCode(403, new { error = "You do not have access to this session." });
 
         try
         {
@@ -61,42 +70,58 @@ public sealed partial class ChatController : ControllerBase
                     $"The connected database **{session.DatabaseName}** currently has no tables or views to query. Create or seed some tables first, then reconnect."));
             }
 
-            var searchText = session.History.Count > 0
-                ? $"{request.Message}\nPrevious context: {session.History[^1].Content}"
-                : request.Message;
+            var sw = Stopwatch.StartNew();
+            long embedMs = 0, vectorMs = 0;
 
-            var questionVector = await _embeddingService.EmbedSingleAsync(searchText, cancellationToken);
-            var vectorChunks = await _vectorService.SearchRelevantSchemasAsync(
-                session.VectorSessionId,
-                session.DatabaseId,
-                questionVector,
-                limit: _vectorOptions.DefaultTopK,
-                cancellationToken: cancellationToken);
-
-            // Merge exact + fuzzy table matches with pgvector semantic results
             var (matchedSchemas, typoNote) = MatchTablesFromPrompt(request.Message, session.Tables);
-            var seedSchemas = matchedSchemas
-                .Concat(vectorChunks.Select(c => c.SchemaContent))
-                .Distinct()
-                .ToList();
+            IReadOnlyList<string> relevantSchemas;
 
-            if (seedSchemas.Count == 0)
+            if (session.Tables.Count <= MaxContextTables)
             {
-                _logger.LogWarning(
-                    "Session {SessionId} (DB {DatabaseId}): pgvector and lexical matching returned 0 schemas for '{Message}'.",
-                    request.SessionId, session.DatabaseId, request.Message);
-
-                var sampleNames = string.Join(", ", session.Tables.Take(10).Select(t => $"`{t.SchemaName}.{t.TableName}`"));
-                var clarification = $"I couldn't find any matching tables in **{session.DatabaseName}** for that question. " +
-                    $"Could you clarify which table you're asking about? Available tables include: {sampleNames}.";
-
-                _sessionStore.AppendHistory(request.SessionId, request.Message, clarification);
-
-                return Ok(EmptyResponse(clarification));
+                // All tables already fit in LLM context; skip Gemini question embedding + pgvector round-trip.
+                relevantSchemas = session.Tables.Select(t => t.SchemaText).ToList();
             }
+            else
+            {
+                var searchText = session.History.Count > 0
+                    ? $"{request.Message}\nPrevious context: {session.History[^1].Content}"
+                    : request.Message;
 
-            // Expand 1-hop foreign-key relationships so JOINs have full context
-            var relevantSchemas = ExpandForeignKeySchemas(seedSchemas, session.Tables, MaxContextTables);
+                var questionVector = await _embeddingService.EmbedSingleAsync(searchText, cancellationToken);
+                embedMs = sw.ElapsedMilliseconds;
+
+                var vectorChunks = await _vectorService.SearchRelevantSchemasAsync(
+                    session.VectorSessionId,
+                    session.DatabaseId,
+                    questionVector,
+                    limit: _vectorOptions.DefaultTopK,
+                    cancellationToken: cancellationToken);
+                vectorMs = sw.ElapsedMilliseconds - embedMs;
+
+                // Merge exact + fuzzy table matches with pgvector semantic results
+                var seedSchemas = matchedSchemas
+                    .Concat(vectorChunks.Select(c => c.SchemaContent))
+                    .Distinct()
+                    .ToList();
+
+                if (seedSchemas.Count == 0)
+                {
+                    _logger.LogWarning(
+                        "Session {SessionId} (DB {DatabaseId}): pgvector and lexical matching returned 0 schemas for '{Message}'.",
+                        request.SessionId, session.DatabaseId, request.Message);
+
+                    var sampleNames = string.Join(", ", session.Tables.Take(10).Select(t => $"`{t.SchemaName}.{t.TableName}`"));
+                    var clarification = $"I couldn't find any matching tables in **{session.DatabaseName}** for that question. " +
+                        $"Could you clarify which table you're asking about? Available tables include: {sampleNames}.";
+
+                    _sessionStore.AppendHistory(request.SessionId, request.Message, clarification);
+
+                    return Ok(EmptyResponse(clarification));
+                }
+
+                // Expand 1-hop foreign-key relationships so JOINs have full context
+                relevantSchemas = ExpandForeignKeySchemas(seedSchemas, session.Tables, MaxContextTables);
+            }
 
             var tableHeaders = relevantSchemas.Select(s => s.Split('\n')[0].Trim());
             _logger.LogInformation("Session {SessionId} (DB {DatabaseId}): Using {Count} table schemas for LLM: {Tables}",
@@ -106,6 +131,7 @@ public sealed partial class ChatController : ControllerBase
                 .Select(t => $"{t.SchemaName}.{t.TableName}")
                 .ToList();
 
+            var llmStart = sw.ElapsedMilliseconds;
             var llmResult = await _llmService.GenerateSqlAsync(
                 request.Message,
                 relevantSchemas,
@@ -113,10 +139,12 @@ public sealed partial class ChatController : ControllerBase
                 typoNote,
                 session.History,
                 cancellationToken);
+            var llmMs = sw.ElapsedMilliseconds - llmStart;
 
             _logger.LogInformation("Session {SessionId}: LLM generated ({Op}) SQL: {Sql}",
                 request.SessionId, llmResult.Operation, llmResult.Sql);
 
+            var sqlStart = sw.ElapsedMilliseconds;
             var (forceChart, requestedChartType) = DetectChartRequest(request.Message);
             var response = await _sqlService.EvaluateAndExecuteAsync(
                 session.ConnectionString,
@@ -124,6 +152,11 @@ public sealed partial class ChatController : ControllerBase
                 cancellationToken,
                 forceChart,
                 requestedChartType);
+            var sqlMs = sw.ElapsedMilliseconds - sqlStart;
+
+            _logger.LogInformation(
+                "Session {SessionId}: Query timings — Embed={EmbedMs}ms, Vector={VectorMs}ms, LLM={LlmMs}ms, SQL={SqlMs}ms, Total={TotalMs}ms",
+                request.SessionId, embedMs, vectorMs, llmMs, sqlMs, sw.ElapsedMilliseconds);
 
             var assistantSummary = BuildAssistantHistorySummary(response);
             _sessionStore.AppendHistory(request.SessionId, request.Message, assistantSummary);

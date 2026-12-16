@@ -14,6 +14,7 @@ public sealed record SessionData(
     string DatabaseName,
     string DatabaseId,
     string VectorSessionId,
+    Guid? OwnerUserId,
     IReadOnlyList<TableSummaryDto> Tables,
     IReadOnlyList<ChatTurn> History
 );
@@ -28,6 +29,7 @@ public sealed class SessionStoreService
         public string DatabaseName { get; set; } = string.Empty;
         public string DatabaseId { get; set; } = string.Empty;
         public string VectorSessionId { get; set; } = string.Empty;
+        public Guid? OwnerUserId { get; set; }
         public IReadOnlyList<TableSummaryDto> Tables { get; set; } = [];
         public List<ChatTurn> History { get; } = [];
         public object SyncLock { get; } = new();
@@ -59,7 +61,8 @@ public sealed class SessionStoreService
         string databaseName,
         string databaseId,
         IReadOnlyList<TableSummaryDto> tables,
-        string? vectorSessionId = null)
+        string? vectorSessionId = null,
+        Guid? ownerUserId = null)
     {
         var sessionId = Guid.NewGuid().ToString("N");
         var payload = new EncryptedSessionPayload
@@ -68,6 +71,7 @@ public sealed class SessionStoreService
             DatabaseName = databaseName,
             DatabaseId = databaseId,
             VectorSessionId = string.IsNullOrWhiteSpace(vectorSessionId) ? sessionId : vectorSessionId,
+            OwnerUserId = ownerUserId,
             Tables = tables
         };
 
@@ -100,34 +104,10 @@ public sealed class SessionStoreService
         return sessionId;
     }
 
-    public string? SwitchDatabase(
-        string sessionId,
-        string newConnectionString,
-        string newDatabaseName,
-        string newDatabaseId,
-        IReadOnlyList<TableSummaryDto> newTables,
-        string? newVectorSessionId = null)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId))
-            return null;
-
-        if (!_cache.TryGetValue(GetCacheKey(sessionId), out EncryptedSessionPayload? payload) || payload is null)
-            return null;
-
-        string previousDatabaseId;
-        lock (payload.SyncLock)
-        {
-            previousDatabaseId = payload.DatabaseId;
-            payload.EncryptedConnectionString = _protector.Protect(newConnectionString);
-            payload.DatabaseName = newDatabaseName;
-            payload.DatabaseId = newDatabaseId;
-            payload.VectorSessionId = string.IsNullOrWhiteSpace(newVectorSessionId) ? sessionId : newVectorSessionId;
-            payload.Tables = newTables;
-            payload.History.Clear();
-        }
-
-        return previousDatabaseId;
-    }
+    public static bool IsOwnedBy(SessionData session, Guid? callerUserId) =>
+        session.OwnerUserId.HasValue
+            ? callerUserId.HasValue && session.OwnerUserId.Value == callerUserId.Value
+            : !callerUserId.HasValue;
 
     public SessionData? GetSession(string sessionId)
     {
@@ -146,6 +126,7 @@ public sealed class SessionStoreService
                 payload.DatabaseName,
                 payload.DatabaseId,
                 payload.VectorSessionId,
+                payload.OwnerUserId,
                 payload.Tables,
                 snapshot);
         }
